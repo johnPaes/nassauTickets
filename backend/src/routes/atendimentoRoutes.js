@@ -1,47 +1,17 @@
-import { Router } from 'express';
-import { exigirLogin } from '../middlewares/autenticacao.js';
-import {
-  chamarNovamente,
-  chamarProxima,
-  finalizarAtendimento,
-  iniciarAtendimento,
-  registrarNaoComparecimento,
-  senhaAtualDoGuiche,
-} from '../services/atendimentoService.js';
+/** Rotas do guiche (Agente Atendente autenticado). */
+const { Router } = require('express');
+const a = require('../middlewares/assincrono');
+const { autenticar } = require('../middlewares/autenticacao');
+const s = require('../services/atendimentoService');
 
-const router = Router();
-router.use(exigirLogin);
+const r = Router();
+r.use(autenticar);
 
-// GET /api/atendimento/atual -> senha que está no guichê do atendente
-router.get('/atual', (req, res) => {
-  res.json({ guiche: req.guiche, senha: senhaAtualDoGuiche(req.guiche) });
-});
+r.get('/', a(async (req, res) => res.json(await s.situacao(req.usuario))));
+r.post('/chamar-proxima', a(async (req, res) => res.json(await s.chamarProxima(req.usuario))));
+r.post('/chamar-novamente', a(async (req, res) => res.json(await s.chamarNovamente(req.usuario))));
+r.post('/iniciar', a(async (req, res) => res.json(await s.iniciar(req.usuario))));
+r.post('/finalizar', a(async (req, res) => res.json(await s.finalizar(req.usuario))));
+r.post('/nao-compareceu', a(async (req, res) => res.json(await s.naoCompareceu(req.usuario))));
 
-// POST /api/atendimento/chamar-proxima
-router.post('/chamar-proxima', async (req, res) => {
-  const senha = await chamarProxima({ usuario: req.usuario, guiche: req.guiche });
-  if (!senha) return res.status(200).json({ senha: null, mensagem: 'Não há senhas na fila.' });
-  res.json({ senha });
-});
-
-// POST /api/atendimento/:id/chamar-novamente
-router.post('/:id/chamar-novamente', (req, res) => {
-  res.json({ senha: chamarNovamente({ senhaId: req.params.id, guiche: req.guiche }) });
-});
-
-// POST /api/atendimento/:id/iniciar
-router.post('/:id/iniciar', (req, res) => {
-  res.json({ senha: iniciarAtendimento({ senhaId: req.params.id, guiche: req.guiche }) });
-});
-
-// POST /api/atendimento/:id/finalizar
-router.post('/:id/finalizar', (req, res) => {
-  res.json({ senha: finalizarAtendimento({ senhaId: req.params.id, guiche: req.guiche }) });
-});
-
-// POST /api/atendimento/:id/nao-compareceu
-router.post('/:id/nao-compareceu', (req, res) => {
-  res.json({ senha: registrarNaoComparecimento({ senhaId: req.params.id, guiche: req.guiche }) });
-});
-
-export default router;
+module.exports = r;
