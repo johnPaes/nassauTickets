@@ -1,70 +1,99 @@
 import { useEffect, useState } from 'react';
-import BotaoTipoSenha from '../components/BotaoTipoSenha.jsx';
-import CartaoSenha from '../components/CartaoSenha.jsx';
-import Mensagem from '../components/Mensagem.jsx';
-import { api } from '../services/api.js';
-import { formatarDataHora } from '../utils/formatadores.js';
+import Logo from '../components/Logo';
+import BotaoTipoSenha from '../components/BotaoTipoSenha';
+import CartaoSenha from '../components/CartaoSenha';
+import StatusConexao from '../components/StatusConexao';
+import Aviso from '../components/Aviso';
+import { usePolling } from '../hooks/usePolling';
+import { useStatusConexao } from '../hooks/useStatusConexao';
+import { api } from '../services/api';
+import { TIPOS } from '../utils/formatar';
 
-const OPCOES = [
-  { tipo: 'SP', titulo: 'Prioritária', descricao: 'Idosos, gestantes, PcD, lactantes', classe: 'tipo-sp' },
-  { tipo: 'SE', titulo: 'Retirada de Exames', descricao: 'Buscar resultados de exames', classe: 'tipo-se' },
-  { tipo: 'SG', titulo: 'Geral', descricao: 'Coleta e demais serviços', classe: 'tipo-sg' },
-];
+const TEMPO_EXIBICAO_S = 10;
 
+/** Totem de autoatendimento: o Agente Cliente emite a senha de forma anonima. */
 export default function Totem() {
-  const [senhaEmitida, setSenhaEmitida] = useState(null);
+  const [senha, setSenha] = useState(null);
+  const [emitindo, setEmitindo] = useState(false);
   const [erro, setErro] = useState('');
-  const [enviando, setEnviando] = useState(false);
+  const [segundos, setSegundos] = useState(TEMPO_EXIBICAO_S);
+  const { dados: expediente } = usePolling(api.expediente, 15000);
+  const conexao = useStatusConexao();
 
-  // Depois de 8 segundos o totem volta para a tela inicial.
+  // volta para a tela inicial do totem depois de alguns segundos
   useEffect(() => {
-    if (!senhaEmitida) return;
-    const id = setTimeout(() => setSenhaEmitida(null), 8000);
-    return () => clearTimeout(id);
-  }, [senhaEmitida]);
+    if (!senha) return undefined;
+    setSegundos(TEMPO_EXIBICAO_S);
+    const id = setInterval(() => setSegundos((s) => s - 1), 1000);
+    return () => clearInterval(id);
+  }, [senha]);
+
+  useEffect(() => {
+    if (senha && segundos <= 0) setSenha(null);
+  }, [senha, segundos]);
 
   async function emitir(tipo) {
-    setEnviando(true);
+    setEmitindo(true);
     setErro('');
     try {
-      setSenhaEmitida(await api.emitirSenha(tipo));
+      setSenha(await api.emitirSenha(tipo));
     } catch (e) {
-      setErro(
-        e.status === 0
-          ? 'Totem temporariamente indisponível. Por favor, dirija-se à recepção.'
-          : e.message,
-      );
+      setErro(e.message);
     } finally {
-      setEnviando(false);
+      setEmitindo(false);
     }
   }
 
-  if (senhaEmitida) {
-    return (
-      <section className="totem" aria-live="polite">
-        <h1>Sua senha</h1>
-        <CartaoSenha numero={senhaEmitida.numero} tipo={senhaEmitida.tipo} destaque />
-        <p>Emitida em {formatarDataHora(senhaEmitida.emitidaEm)}</p>
-        <p>Aguarde ser chamado no painel.</p>
-        <button type="button" className="botao" onClick={() => setSenhaEmitida(null)}>
-          Concluir
-        </button>
-      </section>
-    );
-  }
+  const fechado = expediente && !expediente.aberto;
+  const indisponivel = conexao !== 'online';
 
   return (
-    <section className="totem">
-      <h1>Bem-vindo! Escolha o tipo de atendimento</h1>
-      <div className="totem-opcoes">
-        {OPCOES.map((o) => (
-          <BotaoTipoSenha key={o.tipo} {...o} desabilitado={enviando} aoClicar={emitir} />
-        ))}
-      </div>
-      <Mensagem tipo="erro">{erro}</Mensagem>
-      <p className="nota-lgpd">
-        🔒 Nenhum dado pessoal é solicitado para emitir a senha (LGPD).
-      </p>
-    </section>
+    <main className="totem" id="conteudo">
+      <header className="totem__topo">
+        <a href="#/" aria-label="Voltar ao início"><Logo claro /></a>
+        <span>Bem-vindo(a)! Toque no tipo de atendimento.</span>
+      </header>
+      <StatusConexao />
+
+      {senha ? (
+        <section className="totem__resultado" aria-live="assertive">
+          <h1>Sua senha</h1>
+          <CartaoSenha senha={senha} tamanho="grande" />
+          <p className="totem__instrucao">
+            Aguarde ser chamado(a) no painel. Senhas do tipo {TIPOS[senha.tipo].nome} aguardando: <strong>{senha.aguardandoMesmoTipo}</strong>
+          </p>
+          <div className="totem__acoes">
+            <button type="button" className="botao botao--secundario" onClick={() => window.print()}>Imprimir</button>
+            <button type="button" className="botao botao--primario" onClick={() => setSenha(null)}>Concluir ({segundos}s)</button>
+          </div>
+        </section>
+      ) : (
+        <section className="totem__opcoes" aria-label="Tipos de senha">
+          {fechado && (
+            <Aviso tipo="info">
+              Atendimento encerrado. Horário de funcionamento: {expediente.inicio} às {expediente.fim}.
+            </Aviso>
+          )}
+          {indisponivel && (
+            <Aviso tipo="erro">Totem temporariamente indisponível. Por favor, dirija-se à recepção.</Aviso>
+          )}
+          <Aviso tipo="erro" aoFechar={() => setErro('')}>{erro}</Aviso>
+          {['SP', 'SE', 'SG'].map((tipo) => (
+            <BotaoTipoSenha
+              key={tipo}
+              tipo={tipo}
+              titulo={TIPOS[tipo].nome}
+              descricao={TIPOS[tipo].descricao}
+              cor={TIPOS[tipo].cor}
+              aoClicar={emitir}
+              desabilitado={emitindo || fechado || indisponivel}
+            />
+          ))}
+          <p className="totem__lgpd">
+            Nenhum dado pessoal é solicitado para emitir a senha (LGPD).
+          </p>
+        </section>
+      )}
+    </main>
   );
 }

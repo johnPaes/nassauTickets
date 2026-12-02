@@ -1,23 +1,17 @@
-import { Router } from 'express';
-import { login, logout } from '../services/authService.js';
-import { exigirLogin } from '../middlewares/autenticacao.js';
+const { Router } = require('express');
+const a = require('../middlewares/assincrono');
+const { autenticar } = require('../middlewares/autenticacao');
+const authService = require('../services/authService');
 
-const router = Router();
+const r = Router();
 
-// POST /api/auth/login  { login, senha, guiche }
-router.post('/login', (req, res) => {
-  res.json(login(req.body || {}));
+r.post('/login', a(async (req, res) => res.json(await authService.login(req.body || {}))));
+
+r.post('/logout', autenticar, (req, res) => {
+  authService.logout(req.usuario);
+  res.json({ ok: true });
 });
 
-// POST /api/auth/logout
-router.post('/logout', exigirLogin, (req, res) => {
-  logout(req.token);
-  res.status(204).end();
-});
+r.get('/eu', autenticar, (req, res) => res.json(req.usuario));
 
-// GET /api/auth/me
-router.get('/me', exigirLogin, (req, res) => {
-  res.json({ usuario: req.usuario, guiche: req.guiche });
-});
-
-export default router;
+module.exports = r;

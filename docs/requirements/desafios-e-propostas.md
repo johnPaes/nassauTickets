@@ -1,44 +1,17 @@
-# Desafios da Especificação e Propostas do Grupo
+# Desafios do laboratório e soluções implementadas
 
-## 1. Concorrência — dois atendentes chamando ao mesmo tempo
-**Problema:** dois guichês podem receber a mesma senha.
-**Solução fase 1:** a função `chamarProxima` roda dentro de um **Mutex** (`backend/src/utils/lock.js`). As requisições entram numa fila e são executadas uma por vez; a primeira pega a senha X e a segunda já encontra X como CHAMADA e pega a próxima. Existe teste automatizado que comprova isso.
-**Solução fase 2 (MySQL):**
-```sql
-START TRANSACTION;
-SELECT id FROM senha
- WHERE estado = 'AGUARDANDO' AND tipo = ?
- ORDER BY emitida_em
- LIMIT 1
- FOR UPDATE SKIP LOCKED;   -- linhas travadas por outro guichê são ignoradas
-UPDATE senha SET estado = 'CHAMADA', guiche_id = ?, ... WHERE id = ?;
-COMMIT;
-```
-Além disso, a transição de estado só é aceita se o estado atual for o esperado (`UPDATE ... WHERE estado = 'AGUARDANDO'`), funcionando como bloqueio otimista.
+| Desafio da especificação | Solução no nassauTickets (Fase 2) |
+|---|---|
+| **Sistema de login** só para o AA, com um único AA com perfil adicional de gestor; AC anônimo | Tabela `usuarios` com `perfil` (`ATENDENTE`/`GESTOR`); regra de gestor único; senhas com hash `scrypt`; token assinado; totem e painel sem login. |
+| **Dois ou mais AA chamam a próxima ao mesmo tempo** | Duas camadas: (1) *Mutex* no backend (`utils/lock.js`) processa as chamadas uma de cada vez; (2) no MySQL, transação com `SELECT ... FOR UPDATE SKIP LOCKED`, que impede duas conexões de travarem a mesma senha mesmo com mais de uma instância do backend. O teste automático nº 12 dispara 4 chamadas simultâneas e confirma 4 senhas diferentes. |
+| **Quantificar e acompanhar o desempenho** | Aba *Relatórios e desempenho*: TM por tipo × referência, espera média, % de atendimentos dentro da meta (TM ≤ referência + 20%), taxa de não comparecimento, produtividade (atendimentos/hora), ranking por atendente e por guichê, gráficos por hora (diário) e por dia (mensal), exportação CSV. |
+| **Áudio nas chamadas** (prioridade, sequência e guichê) | Web Speech API em pt-BR (`hooks/useFala.js`) precedida de um sinal sonoro. Ex.: “Senha prioritária, S P, 0 0 1. Dirija-se ao guichê 2.” Botão **Ativar som** (exigência dos navegadores). |
+| **Botão “Chamar novamente”** com “Última chamada” | Gera nova chamada marcada `ultima_chamada = 1`; o painel mostra a faixa **ÚLTIMA CHAMADA** e o áudio começa com “Última chamada!”. |
+| **Máquina de estados** | `EMITIDA → AGUARDANDO → CHAMADA → CHAMADA_NOVAMENTE → EM_ATENDIMENTO → ATENDIDA` e `NAO_COMPARECEU`; transições validadas em `models/estados.js` e gravadas em `historico_estados`. Ver [`maquina-de-estados.md`](../models/uml/maquina-de-estados.md). |
+| **Recuperação de desastres** (backend ou banco falham) | **Backend:** se o MySQL cair, a API continua no ar, responde 503 com mensagem e reconecta a cada 5 s; transações garantem que nenhuma operação fique pela metade. **Frontend:** faixa vermelha “Sem conexão” / laranja “Banco indisponível”; o **painel mantém as últimas 5 chamadas** em cache local; o **totem bloqueia a emissão** e orienta o cliente a procurar a recepção; o atendente vê a última situação e as ações retornam erro claro. Ao voltar, tudo se atualiza sozinho. **Dados:** MySQL com InnoDB (transacional) + backup recomendado via `mysqldump` diário. |
 
-## 2. Quantificar e acompanhar o desempenho
-Indicadores calculados pelo relatório (`relatorioService.js`):
-- **TM real x TM de referência** por tipo de senha;
-- **Tempo médio de espera** (emissão → 1ª chamada) por tipo;
-- **Taxa de atendimento** (% de senhas atendidas);
-- **Por atendente:** chamadas, atendimentos, não comparecimentos, TM e tempo total atendido.
-Proposta para a fase 2: painel gerencial com gráficos por hora do dia e metas (ex.: espera máxima de 20 min para SP).
-
-## 3. Áudio nas chamadas
-Web Speech API do navegador (`frontend/src/services/audio.js`), sem custo e sem servidor extra. Frase: *"Senha Prioritária, número 5. Dirija-se ao guichê 2."* Como os navegadores bloqueiam som automático, o painel tem o botão **"Ativar som"**, clicado uma vez ao ligar a TV do painel.
-
-## 4. Botão "Chamar Novamente"
-Muda a senha para CHAMADA_NOVAMENTE, grava a hora da 2ª chamada (auditoria), coloca a senha no topo do painel com o selo **"Última chamada"** e repete o áudio começando com "Última chamada!".
-
-## 5. Máquina de estados
-Implementada em `backend/src/models/estadosSenha.js`, com tabela de transições permitidas e histórico. Diagrama: `docs/models/uml/maquina-de-estados.md`.
-
-## 6. Recuperação de desastres
-| Falha | Comportamento |
-|-------|---------------|
-| Backend fora do ar | Faixa vermelha "Sem conexão com o servidor" em todas as telas; reconexão automática a cada 5 s. |
-| Painel sem conexão | Continua mostrando as últimas chamadas (cache no `localStorage`) com aviso "Reconectando…". |
-| Totem sem conexão | Não emite senha e orienta o cliente a procurar a recepção (senha manual de contingência). |
-| Tela do atendente sem conexão | Botões mostram erro; nenhuma ação é perdida porque o estado fica no servidor. Ao voltar, a tela recarrega a senha atual do guichê. |
-| Banco de dados (fase 2) | Backend responde 503 no `/api/health`; backups diários + réplica; o painel segue o mesmo comportamento acima. |
-| Reinício do servidor (fase 1) | Dados em memória são perdidos — limitação conhecida, resolvida na fase 2 com MySQL. |
+## Infraestrutura escolhida (justificativa)
+- **Node.js 22 LTS + Express:** mesma linguagem (JavaScript) no frontend e no backend, o que facilita o trabalho do grupo; leve e suportado pelo laboratório.
+- **MySQL 8.0:** exigido pela infraestrutura do laboratório; suporta `SKIP LOCKED`, essencial para a concorrência.
+- **React 19 + Vite:** frontend exigido pela disciplina; Vite dá recarga instantânea e build otimizado.
+- **Modo `DB_DRIVER=arquivo`:** permite apresentar o sistema em qualquer computador sem instalar o MySQL (os dados ficam em `backend/dados/nassaudb.json`).

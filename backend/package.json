@@ -1,20 +1,21 @@
 {
   "name": "nassautickets-backend",
-  "version": "0.1.0",
-  "description": "API REST do nassauTickets - Sistema de Controle de Atendimento",
-  "type": "module",
+  "version": "2.0.0",
+  "description": "API REST do nassauTickets - Sistema de Controle de Atendimento (Laboratorio de Analises Clinicas)",
   "main": "src/server.js",
-  "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "test": "node --test tests/regras.test.js"
-  },
+  "private": true,
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },
-  "license": "MIT",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "db:init": "node src/database/inicializar.js"
+  },
   "dependencies": {
-    "cors": "^2.8.5",
-    "express": "^5.1.0"
+    "express": "^4.21.2",
+    "mysql2": "^3.11.5"
   }
 }

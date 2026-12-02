@@ -1,218 +1,216 @@
 # nassauTickets
 
-> Sistema de Controle de Atendimento (senhas) para um Laboratório de Análises Clínicas.
-> Projeto da disciplina — UNINASSAU.
+**Sistema de Controle de Atendimento para um Laboratório de Análises Clínicas** — projeto da disciplina (UNINASSAU), Fase 2 (final).
 
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react)
-![Node.js](https://img.shields.io/badge/Node.js-22_LTS-339933?logo=node.js)
-![Express](https://img.shields.io/badge/Express-5-000000?logo=express)
-![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql)
-![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
+🎬 **Vídeo de apresentação (58 s):** [`apresentacao.mp4`](apresentacao.mp4)
+
+![Painel de chamadas](docs/mockups/08_painel_ultima.png)
 
 ## Descrição
 
-O **nassauTickets** organiza a fila de atendimento do laboratório: o cliente retira uma senha no
-**totem**, acompanha as chamadas no **painel** (com áudio) e é atendido em qualquer **guichê**.
-O atendente chama as senhas respeitando as regras de prioridade, e o gestor acompanha
-**relatórios diários e mensais**, **auditoria** e **indicadores de desempenho**.
+O nassauTickets organiza a fila de atendimento do laboratório com três agentes:
+
+- **AC – Agente Cliente:** retira a senha no **totem**, sem se identificar, e acompanha o **painel**.
+- **AA – Agente Atendente:** entra no **guichê**, chama, chama novamente, inicia e finaliza atendimentos. Um único atendente tem o perfil adicional de **gestor** (cadastros e relatórios).
+- **AS – Agente Sistema:** emite as senhas, aplica as regras de prioridade, atualiza o painel com áudio, controla o expediente e grava a auditoria.
 
 ## Objetivo
 
-Aplicar, em um projeto real e em equipe, os conhecimentos de desenvolvimento Web: React,
-consumo de API REST, organização de projeto, documentação de requisitos e versionamento com Git/GitHub.
+Reduzir a espera e dar transparência ao atendimento, aplicando as regras de prioridade do laboratório e gerando relatórios diários e mensais de quantidade, tempo médio (TM), auditoria e desempenho.
 
 ## Funcionalidades
 
 | Módulo | O que faz |
 |--------|-----------|
-| **Totem** (`/totem`) | Emite senhas **SP** (Prioritária), **SE** (Retirada de Exames) e **SG** (Geral) no formato `YYMMDD-PPSQ`, sem pedir dados pessoais. |
-| **Painel** (`/painel`) | Mostra as **5 últimas senhas chamadas** e o guichê; anuncia por **voz**; indica "Última chamada". |
-| **Atendente** (`/atendente`) | Login por guichê; **chamar próxima**, **chamar novamente**, **iniciar**, **finalizar** e **não compareceu**. |
-| **Gestão** (`/gestao`) | Relatórios diário/mensal, TM, auditoria, desempenho por atendente, cadastro de atendentes, encerramento do expediente e simulação de um dia. |
+| **Totem** (`#/totem`) | Emite senhas **SP** (Prioritária), **SE** (Retirada de Exames) e **SG** (Geral) no padrão **`YYMMDD-PPSQ`** (ex.: `261202-SP001`), com impressão. |
+| **Painel** (`#/painel`) | Mostra as **5 últimas chamadas** (nunca a próxima), anuncia por **voz** senha, prioridade e guichê, destaca **“ÚLTIMA CHAMADA”** e funciona em tela cheia. |
+| **Atendente** (`#/atendente`) | Chamar próxima · Chamar novamente · Iniciar · Finalizar · Não compareceu; fila por tipo e contadores do dia. |
+| **Gestão** (`#/gestao`) | Relatórios **diário e mensal** (emitidas/atendidas gerais e por prioridade, detalhado, TM, auditoria), **desempenho** por atendente/guichê/hora/dia, gráficos, **CSV** e **PDF**; cadastro de **atendentes** e **guichês**; **simulação** de um dia; encerramento do expediente. |
 
-Regras implementadas: alternância **[SP] → [SE\|SG] → [SP]**, abandono após **2 chamadas**,
-expediente **7h–17h** com descarte da fila, máquina de estados da senha e tratamento de concorrência.
-Detalhes em [`docs/requirements`](docs/requirements).
+### Regras de negócio principais
+- Prioridade **`[SP] → [SE|SG] → [SP] → [SE|SG]`**: após uma SP procura SE, depois SG; caso contrário procura SP primeiro. Dentro do tipo, ordem de chegada.
+- Cada senha é chamada **no máximo 2 vezes**; sem comparecimento vira **`NAO_COMPARECEU`**.
+- Expediente **07:00–17:00**; às 17:00 as senhas que ainda aguardam são **descartadas** (atendimentos iniciados continuam até serem finalizados).
+- Máquina de estados: `EMITIDA → AGUARDANDO → CHAMADA → CHAMADA_NOVAMENTE → EM_ATENDIMENTO → ATENDIDA` e `NAO_COMPARECEU`.
+- **Concorrência:** dois guichês nunca recebem a mesma senha (mutex + `SELECT ... FOR UPDATE SKIP LOCKED`).
 
-## Tecnologias utilizadas
+Documentação completa em [`docs/requirements`](docs/requirements).
+
+## Tecnologias
 
 | Camada | Tecnologia | Justificativa |
 |--------|------------|---------------|
-| Frontend | **React 19** + **Vite** + React Router | Exigido pela atividade; Vite dá inicialização rápida (`npm run dev`). |
-| Backend | **Node.js 22 LTS** + **Express 5** | Opção suportada pela infraestrutura do laboratório. Usa **a mesma linguagem do frontend (JavaScript)**, o que reduz a curva de aprendizado da equipe; Express é leve e ideal para APIs REST com JSON. |
-| Banco de dados | Memória (fase 1) → **MySQL 8.0** (fase 2) | Na fase 1 os dados ficam em memória para facilitar a execução; o modelo MySQL já está pronto em [`docs/mer/nassaudb.sql`](docs/mer/nassaudb.sql). |
-| Áudio | Web Speech API | Nativa do navegador, sem custo. |
-| Testes | `node:test` | Test runner nativo do Node, sem dependências extras. |
+| Frontend | **React 19** + **Vite 6** | Exigência da disciplina; componentes, hooks e recarga rápida. Sem bibliotecas extras (roteamento por hash, gráficos em CSS). |
+| Backend | **Node.js 22 LTS** + **Express 4** | Suportado pelo laboratório; mesma linguagem (JavaScript) em todo o projeto, o que facilita o trabalho do grupo. |
+| Banco | **MySQL 8.0** (driver `mysql2`) | Infraestrutura do laboratório; transações InnoDB e `SKIP LOCKED` para concorrência. |
+| Testes | `node:test` (nativo do Node) | 31 testes automatizados sem dependências extras. |
+| Segurança | `crypto` nativo | Hash `scrypt` das senhas e tokens assinados HMAC-SHA256. |
 
 ## Arquitetura
 
 ```
-Navegador (Totem / Painel / Atendente / Gestão)
-        │  React 19 — páginas, componentes, services/api.js (fetch + JSON)
-        ▼
-  HTTP REST  /api/...
-        ▼
-Backend Node.js + Express
-   routes/ → middlewares/ (login e perfil) → services/ (regras de negócio)
-                                           → models/ (máquina de estados)
-                                           → data/ (memória → MySQL na fase 2)
+Navegador (React)                         Servidor Node.js (porta 3001)                 MySQL 8.0
+ Totem · Painel · Atendente · Gestão ──►  routes → middlewares → services → repositories ──► nassaudb
+            (fetch/JSON em /api)           (regras de negócio)   (MySQL | arquivo)
 ```
-
-Diagramas completos em [`docs/models/uml`](docs/models/uml) (arquitetura, casos de uso, classes, sequência, atividades e máquina de estados).
-
-### Estrutura do repositório
 
 ```
 nassauTickets/
-├── backend/            API REST (Node.js + Express)
+├── backend/
 │   ├── src/
-│   │   ├── config/       configurações (.env)
-│   │   ├── data/         armazenamento em memória
-│   │   ├── middlewares/  autenticação e tratamento de erros
-│   │   ├── models/       tipos e máquina de estados da senha
-│   │   ├── routes/       rotas HTTP
-│   │   ├── services/     regras de negócio
-│   │   └── utils/        datas, hash, mutex, erros
-│   └── tests/          testes automatizados das regras
+│   │   ├── config/         # leitura do .env
+│   │   ├── database/       # schema.sql e script db:init
+│   │   ├── middlewares/    # autenticação, CORS, erros
+│   │   ├── models/         # tipos de senha, máquina de estados
+│   │   ├── repositories/   # MySQL e arquivo (mesma interface)
+│   │   ├── routes/         # API REST
+│   │   ├── services/       # regras de negócio
+│   │   ├── utils/          # datas, mutex, segurança, TM aleatório
+│   │   ├── app.js
+│   │   └── server.js
+│   ├── tests/              # testes automatizados
+│   ├── docker-compose.yml  # MySQL 8.0 opcional via Docker
+│   └── .env.example
 ├── docs/
-│   ├── branding/       identidade visual e logo
-│   ├── mer/            MER e script MySQL
-│   ├── mockups/        protótipos das telas
-│   ├── models/uml/     diagramas UML
-│   └── requirements/   requisitos, regras de negócio, casos de uso, testes
-├── frontend/           aplicação React
+│   ├── branding/           # logo e identidade visual
+│   ├── mer/                # MER e script nassaudb.sql
+│   ├── mockups/            # telas do sistema
+│   ├── models/uml/         # casos de uso, classes, sequência, estados, componentes
+│   └── requirements/       # RF, RNF, regras, casos de uso, desafios, plano de testes
+├── frontend/
+│   ├── public/             # logo/favicon
 │   └── src/
-│       ├── components/   componentes reutilizáveis
-│       ├── contexts/     contexto de autenticação
-│       ├── hooks/        hook de atualização periódica
-│       ├── pages/        telas (Totem, Painel, Atendente, Gestão…)
-│       ├── services/     comunicação com a API e áudio
-│       ├── styles/       CSS global
-│       └── utils/        formatadores
+│       ├── components/     # CartaoSenha, BotaoTipoSenha, Tabela, GraficoBarras...
+│       ├── contexts/       # AuthContext (login)
+│       ├── hooks/          # usePolling, useFala, useRota, useRelogio...
+│       ├── pages/          # Inicio, Totem, Painel, Login, Atendente, Gestao
+│       ├── services/       # api.js (fetch + JSON)
+│       ├── styles/
+│       └── utils/
 ├── .gitignore
+├── apresentacao.mp4
 ├── LICENSE
 └── README.md
 ```
 
 ## Instalação
 
-**Pré-requisitos:** [Node.js 22 LTS](https://nodejs.org/) (inclui o npm) e [Git](https://git-scm.com/).
+Pré-requisitos: **Node.js 22 LTS** (`node -v`), **Git** e, para o banco, **MySQL 8.0**.
 
 ```bash
-git clone https://github.com/<usuario-do-scrum-master>/nassauTickets.git
+git clone https://github.com/<usuario>/nassauTickets.git
 cd nassauTickets
+```
 
-# Backend
+### 1) Banco de dados MySQL 8.0 (escolha uma opção)
+
+**Opção A – MySQL instalado (MySQL Installer / Workbench).** No terminal do MySQL (ou Workbench), como `root`:
+```sql
+CREATE DATABASE nassaudb CHARACTER SET utf8mb4;
+CREATE USER 'nassau'@'localhost' IDENTIFIED BY 'nassau123';
+GRANT ALL PRIVILEGES ON nassaudb.* TO 'nassau'@'localhost';
+```
+**Opção B – Docker:** `cd backend && docker compose up -d`
+
+> As **tabelas são criadas automaticamente** quando o backend inicia. O script também está em [`docs/mer/nassaudb.sql`](docs/mer/nassaudb.sql).
+> MariaDB do XAMPP antigo (anterior à 10.6) **não** suporta `SKIP LOCKED`; use MySQL 8.0 ou o modo arquivo abaixo.
+
+**Opção C – Sem MySQL (só para demonstração):** no `.env` use `DB_DRIVER=arquivo`. Os dados ficam em `backend/dados/nassaudb.json`.
+
+### 2) Backend
+```bash
 cd backend
+cp .env.example .env        # no Windows (cmd): copy .env.example .env
 npm install
+npm test                    # 31 testes devem passar
+npm run dev                 # API em http://localhost:3001
+```
+Mensagem esperada: `nassauTickets API rodando em http://localhost:3001` e `[banco] Conectado (mysql).`
 
-# Frontend (em outro terminal)
+### 3) Frontend (outro terminal)
+```bash
 cd frontend
 npm install
+npm run dev                 # abre em http://localhost:5173
 ```
 
-## Execução
+## Configuração (`backend/.env`)
 
-São necessários **dois terminais** abertos ao mesmo tempo:
+| Variável | Padrão | Descrição |
+|----------|--------|-----------|
+| `PORT` | `3001` | Porta da API |
+| `DB_DRIVER` | `mysql` | `mysql` ou `arquivo` (sem `.env` o backend sobe em `arquivo`) |
+| `DB_HOST` / `DB_PORT` | `localhost` / `3306` | Servidor MySQL |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `nassau` / `nassau123` / `nassaudb` | Credenciais e banco |
+| `TOKEN_SECRET` | — | Segredo dos tokens de login (**troque em produção**) |
+| `TOKEN_HORAS` | `10` | Validade do login |
+| `EXPEDIENTE_INICIO` / `EXPEDIENTE_FIM` | `07:00` / `17:00` | Horário de atendimento |
+| `IGNORAR_EXPEDIENTE` | `true` | `true` libera emitir/chamar fora do horário (útil para apresentar à noite). Em produção use `false`. |
+| `CORS_ORIGIN` | `http://localhost:5173` | Origem do frontend |
 
-```bash
-# Terminal 1 — backend (http://localhost:3001)
-cd backend
-npm run dev
-```
+No frontend, `VITE_API_URL` (opcional, `frontend/.env`) aponta para outra API; em desenvolvimento o Vite repassa `/api` para a porta 3001.
 
-```bash
-# Terminal 2 — frontend (http://localhost:5173)
-cd frontend
-npm run dev
-```
-
-Abra **http://localhost:5173** no navegador.
-
-Testes automatizados das regras de negócio:
-
-```bash
-cd backend
-npm test
-```
-
-## Configuração
-
-Copie os arquivos de exemplo e ajuste se necessário (opcional — sem eles o sistema usa os valores padrão):
-
-| Arquivo | Variável | Padrão | Descrição |
-|---------|----------|--------|-----------|
-| `backend/.env` | `PORT` | `3001` | Porta da API |
-| | `EXPEDIENTE_INICIO` / `EXPEDIENTE_FIM` | `7` / `17` | Horário do expediente |
-| | `IGNORAR_EXPEDIENTE` | `true` | `true` permite testar fora do horário. **Use `false` em produção.** |
-| | `CORS_ORIGEM` | `*` | Origem permitida do frontend |
-| `frontend/.env` | `VITE_API_URL` | *(vazio)* | Vazio = usa o proxy do Vite para `localhost:3001` |
-
-### Usuários de teste
+## Como usar (roteiro de demonstração)
 
 | Usuário | Senha | Perfil |
 |---------|-------|--------|
-| `ana` | `senha123` | Atendente + **Gestor** |
+| `ana` | `senha123` | Atendente + **Gestora** |
 | `bruno` | `senha123` | Atendente |
 | `carla` | `senha123` | Atendente |
 
-> Na fase 1 os dados ficam em memória: ao reiniciar o backend, senhas e cadastros novos são apagados.
-
-## Como usar (roteiro rápido)
-
-1. Abra **Painel** em uma aba e clique em **Ativar som**.
-2. Em outra aba, abra **Totem** e emita algumas senhas de tipos diferentes.
-3. Em outra aba, faça **login** (ex.: `ana`, guichê 1) e use **Chamar próxima** → **Iniciar** → **Finalizar**.
-4. Para testar o abandono: **Chamar próxima** → **Chamar novamente** → **Não compareceu**.
-5. Em **Gestão → Operação**, clique em **Simular** para gerar um dia completo e depois veja **Relatórios**.
+1. Abra **Painel** em uma aba e clique **Ativar som**.
+2. Em outra aba, no **Totem**, emita 2 Gerais, 1 Exames e 1 Prioritária.
+3. Em outra aba, **Entrar** com `bruno`, guichê 2 → **Chamar próxima** (sai a SP, o painel fala) → **Chamar novamente** (“Última chamada”) → **Iniciar** → **Finalizar**.
+4. Chame de novo: sai a **SE** (regra SP → SE|SG).
+5. Entre com `ana` sem guichê → **Gestão → Operação → Simular** → **Relatórios** (diário/mensal, CSV, PDF).
+6. Pare o backend (Ctrl+C): painel e totem mostram o aviso e o painel mantém as últimas chamadas; ao subir de novo, tudo volta sozinho.
 
 ## API REST (resumo)
 
 | Método | Rota | Acesso | Descrição |
 |--------|------|--------|-----------|
-| GET | `/api/health` | público | Situação do servidor |
-| POST | `/api/senhas` | público (totem) | Emite senha `{ "tipo": "SP" }` |
+| GET | `/api/saude` | público | Status da API, do banco e do expediente |
+| POST | `/api/senhas` | público (totem) | Emite senha `{ "tipo": "SP" \| "SE" \| "SG" }` |
 | GET | `/api/painel` | público | 5 últimas chamadas |
-| POST | `/api/auth/login` | público | `{ login, senha, guiche }` → token |
-| POST | `/api/auth/logout` | atendente | Encerra a sessão |
-| GET | `/api/senhas/fila` | atendente | Quantidade na fila por tipo |
-| GET | `/api/atendimento/atual` | atendente | Senha atual do guichê |
-| POST | `/api/atendimento/chamar-proxima` | atendente | Chama a próxima senha |
-| POST | `/api/atendimento/:id/chamar-novamente` | atendente | 2ª chamada ("Última chamada") |
-| POST | `/api/atendimento/:id/iniciar` | atendente | Inicia o atendimento |
-| POST | `/api/atendimento/:id/finalizar` | atendente | Finaliza o atendimento |
-| POST | `/api/atendimento/:id/nao-compareceu` | atendente | Abandono após 2 chamadas |
-| GET | `/api/gestao/relatorios?tipo=diario&referencia=AAAA-MM-DD` | gestor | Relatório diário (ou `tipo=mensal&referencia=AAAA-MM`) |
-| GET/POST | `/api/gestao/usuarios` | gestor | Lista / cadastra atendentes |
-| POST | `/api/gestao/expediente/encerrar` | gestor | Descarta a fila |
-| POST | `/api/gestao/simulacao` | gestor | Simula um dia `{ data, quantidade }` |
+| GET | `/api/guiches` | público | Guichês ativos (tela de login) |
+| POST | `/api/auth/login` · `/api/auth/logout` | — / atendente | Login com guichê |
+| GET | `/api/atendimento` | atendente | Situação do guichê e da fila |
+| POST | `/api/atendimento/chamar-proxima` · `/chamar-novamente` · `/iniciar` · `/finalizar` · `/nao-compareceu` | atendente | Operações do guichê |
+| GET/POST/PUT | `/api/gestao/usuarios[/:id[/senha]]` | gestor | Cadastro de atendentes |
+| GET/POST/PUT | `/api/gestao/guiches[/:id]` | gestor | Cadastro de guichês |
+| GET | `/api/gestao/relatorios?tipo=diario&data=AAAA-MM-DD` ou `?tipo=mensal&mes=AAAA-MM` | gestor | Relatórios |
+| POST/DELETE | `/api/gestao/simulacao` | gestor | Simular / limpar dia simulado |
+| POST | `/api/gestao/expediente/encerrar` | gestor | Descartar senhas que aguardam |
 
-## Documentação
+Erros sempre em JSON: `{ "erro": "mensagem", "codigo": "CODIGO" }` (400, 401, 403, 404, 409, 429, 503).
 
-| Artefato | Local |
-|----------|-------|
-| Requisitos funcionais | [`docs/requirements/requisitos-funcionais.md`](docs/requirements/requisitos-funcionais.md) |
-| Requisitos não funcionais (segurança, disponibilidade, auditoria, desempenho, concorrência, LGPD, acessibilidade) | [`docs/requirements/requisitos-nao-funcionais.md`](docs/requirements/requisitos-nao-funcionais.md) |
-| Regras de negócio | [`docs/requirements/regras-de-negocio.md`](docs/requirements/regras-de-negocio.md) |
-| Casos de uso | [`docs/requirements/casos-de-uso.md`](docs/requirements/casos-de-uso.md) |
-| Desafios e propostas | [`docs/requirements/desafios-e-propostas.md`](docs/requirements/desafios-e-propostas.md) |
-| Plano de testes | [`docs/requirements/plano-de-testes.md`](docs/requirements/plano-de-testes.md) |
-| Diagramas UML | [`docs/models/uml`](docs/models/uml) |
-| MER e script MySQL | [`docs/mer`](docs/mer) |
-| Mockups | [`docs/mockups`](docs/mockups) |
-| Identidade visual | [`docs/branding`](docs/branding) |
+## Segurança, LGPD, acessibilidade e recuperação de falhas
+- **Segurança:** hash `scrypt`, token HMAC com validade, bloqueio após 5 tentativas, SQL parametrizado, cabeçalhos de segurança, perfis atendente/gestor.
+- **LGPD:** o cliente é anônimo; só são guardados dados mínimos dos atendentes; o hash de senha nunca sai da API.
+- **Acessibilidade:** contraste AA, foco visível, teclado, `aria-live` no painel, áudio das chamadas, fontes grandes, “Pular para o conteúdo”.
+- **Falhas:** banco fora → API responde 503 e reconecta a cada 5 s; frontend mostra faixa de aviso; painel mantém as últimas chamadas em cache; totem bloqueia a emissão e orienta o cliente. Detalhes em [`desafios-e-propostas.md`](docs/requirements/desafios-e-propostas.md).
+
+## Testes
+```bash
+cd backend
+npm test                                         # 31 testes (regras, concorrência, relatórios, API, falha do banco)
+TESTAR_MYSQL=true DB_NAME=nassaudb_teste npm test   # mesmos cenários num MySQL real (apaga o banco de teste)
+```
+Plano e resultados: [`docs/requirements/plano-de-testes.md`](docs/requirements/plano-de-testes.md).
 
 ## Branches
 
 | Branch | Uso |
 |--------|-----|
-| `main` | Versão estável, entregue ao professor. Recebe código **apenas por merge** da `dev`. |
-| `dev` | Desenvolvimento diário. Todos os commits são feitos aqui primeiro. |
+| `dev` | Desenvolvimento do dia a dia: todos os commits entram primeiro aqui. |
+| `main` | Versão estável: recebe a `dev` por **Pull Request com merge commit** (Fase 1 em out/2026 e Fase 2 em dez/2026). |
 
-Fluxo: `commit na dev` → `push` → **Pull Request `dev → main`** → merge.
+Padrão de commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `style:`, `refactor:`.
 
-Padrão de mensagens de commit: `feat:` (funcionalidade), `fix:` (correção), `docs:` (documentação),
-`test:` (testes), `style:` (visual), `chore:` (configuração/estrutura).
+## Documentação
+- Requisitos: [funcionais](docs/requirements/requisitos-funcionais.md) · [não funcionais](docs/requirements/requisitos-nao-funcionais.md) · [regras de negócio](docs/requirements/regras-de-negocio.md) · [casos de uso](docs/requirements/casos-de-uso.md) · [desafios](docs/requirements/desafios-e-propostas.md) · [plano de testes](docs/requirements/plano-de-testes.md)
+- UML: [casos de uso](docs/models/uml/diagrama-casos-de-uso.md) · [classes](docs/models/uml/diagrama-de-classes.md) · [sequência](docs/models/uml/diagrama-de-sequencia.md) · [máquina de estados](docs/models/uml/maquina-de-estados.md) · [componentes](docs/models/uml/diagrama-de-componentes.md)
+- [MER e dicionário de dados](docs/mer/mer.md) · [Telas](docs/mockups/README.md) · [Identidade visual](docs/branding/identidade-visual.md) · [Histórico de versões](docs/historico-de-versoes.md) · [Roteiro do vídeo](docs/roteiro-video.md)
 
 ## Membros
 
@@ -220,15 +218,10 @@ Padrão de mensagens de commit: `feat:` (funcionalidade), `fix:` (correção), `
 |------|-----------|-------|
 | Priscilla Ferreira Moura | 01044267 | Scrum Master |
 | Edieyson Morato de Oliveira | 01345936 | Documentador |
-| Alexandre Cavalcanti Dantas Layme | 01883323 | Desenvolvedor |
+| Alexandre Cavalcanti Dantas Layme | 01883323 | Documentador |
 | João Victor Souza Lins | 01887445 | Desenvolvedor |
-| Jonathas Paes Barreto Silva | 01920308 | Testador |
-
-## Roadmap
-
-- [x] **Fase 1:** repositório, documentação, regras de negócio, API em memória e telas React.
-- [ ] **Fase 2:** persistência em MySQL 8.0, edição/inativação de atendentes, exportação de relatórios (PDF/CSV), gráficos de desempenho e atualização do painel em tempo real (WebSocket).
+| Jonathas Paes Barreto Silva | 01920308 | Desenvolvedor |
 
 ## Licença
 
-Distribuído sob a licença **MIT**. Veja o arquivo [LICENSE](LICENSE).
+Distribuído sob a licença **MIT** — veja [`LICENSE`](LICENSE).

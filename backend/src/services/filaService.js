@@ -1,26 +1,26 @@
-import { ESTADOS } from '../models/estadosSenha.js';
-
 /**
- * RN02/RN03/RN04 - Regra de priorização  [SP] -> [SE|SG] -> [SP] -> [SE|SG]
+ * Regra de priorizacao da fila:  [SP] -> [SE|SG] -> [SP] -> [SE|SG] ...
  *
- * - Se a última senha chamada foi SP, a próxima deve ser SE (se houver),
- *   senão SG (se houver) e, só se as duas estiverem vazias, outra SP.
- * - Se a última NÃO foi SP (ou é a primeira do dia), a próxima é SP (se houver),
- *   senão SE, senão SG.
- * - Dentro do mesmo tipo vale a ordem de chegada (FIFO).
+ *  - Se a ultima senha chamada foi SP, procura primeiro SE, depois SG
+ *    e, se as duas filas estiverem vazias, outra SP.
+ *  - Caso contrario (ultima foi SE/SG ou nenhuma), procura SP primeiro,
+ *    depois SE e por fim SG.
+ *  - Dentro do mesmo tipo vale a ordem de chegada (a mais antiga primeiro).
  */
-export function definirOrdemDeTipos(ultimoTipoChamado) {
+function ordemDePrioridade(ultimoTipoChamado) {
   return ultimoTipoChamado === 'SP' ? ['SE', 'SG', 'SP'] : ['SP', 'SE', 'SG'];
 }
 
-export function escolherProximaSenha(senhas, ultimoTipoChamado) {
-  const aguardando = senhas
-    .filter((s) => s.estado === ESTADOS.AGUARDANDO)
-    .sort((a, b) => new Date(a.emitidaEm) - new Date(b.emitidaEm) || a.id - b.id);
-
-  for (const tipo of definirOrdemDeTipos(ultimoTipoChamado)) {
-    const encontrada = aguardando.find((s) => s.tipo === tipo);
-    if (encontrada) return encontrada;
+/**
+ * Versao "pura" usada pela simulacao e pelos testes:
+ * recebe a lista de senhas aguardando (em ordem de chegada) e devolve a proxima.
+ */
+function escolherProxima(aguardando, ultimoTipoChamado) {
+  for (const tipo of ordemDePrioridade(ultimoTipoChamado)) {
+    const s = aguardando.find((x) => x.tipo === tipo);
+    if (s) return s;
   }
-  return null; // fila vazia
+  return null;
 }
+
+module.exports = { ordemDePrioridade, escolherProxima };

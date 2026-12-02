@@ -1,86 +1,132 @@
 /**
- * Camada de comunicação com a API REST do backend.
- * Todas as chamadas usam fetch + JSON e possuem tempo limite,
- * para que a interface não "trave" se o backend cair.
+ * Comunicacao com a API REST do backend (fetch + async/await + JSON).
+ *
+ * Tambem monitora a conexao para a estrategia de recuperacao de falhas:
+ *  - "online"           : API e banco respondendo;
+ *  - "banco_offline"    : API no ar, mas banco de dados indisponivel (HTTP 503);
+ *  - "offline"          : backend fora do ar / sem rede.
  */
-const BASE_URL = import.meta.env.VITE_API_URL || '';
-const TEMPO_LIMITE_MS = 5000;
+const BASE = (import.meta.env && import.meta.env.VITE_API_URL) || '/api';
+const TEMPO_LIMITE_MS = 8000;
+const CHAVE_TOKEN = 'nassau.token';
 
 export class ErroApi extends Error {
-  constructor(mensagem, status) {
+  constructor(mensagem, status, codigo) {
     super(mensagem);
-    this.status = status; // 0 = sem conexão com o servidor
+    this.status = status;
+    this.codigo = codigo;
   }
 }
 
-function obterToken() {
-  return sessionStorage.getItem('nt_token');
+// --------------------------------------------------- status da conexao
+let statusConexao = 'online';
+const ouvintes = new Set();
+
+function definirStatus(novo) {
+  if (novo !== statusConexao) {
+    statusConexao = novo;
+    ouvintes.forEach((fn) => fn());
+  }
 }
 
-async function requisitar(caminho, { metodo = 'GET', corpo, autenticado = false } = {}) {
-  const controlador = new AbortController();
-  const temporizador = setTimeout(() => controlador.abort(), TEMPO_LIMITE_MS);
+export const conexao = {
+  obter: () => statusConexao,
+  assinar: (fn) => { ouvintes.add(fn); return () => ouvintes.delete(fn); },
+};
 
-  const cabecalhos = { 'Content-Type': 'application/json' };
-  if (autenticado && obterToken()) cabecalhos.Authorization = `Bearer ${obterToken()}`;
+// ------------------------------------------------------------- token
+export const sessao = {
+  token: () => sessionStorage.getItem(CHAVE_TOKEN),
+  salvar: (token) => sessionStorage.setItem(CHAVE_TOKEN, token),
+  limpar: () => sessionStorage.removeItem(CHAVE_TOKEN),
+};
 
+let aoExpirarSessao = () => {};
+export function registrarExpiracaoSessao(fn) { aoExpirarSessao = fn; }
+
+// ---------------------------------------------------------- requisicao
+async function requisitar(metodo, rota, corpo) {
+  const controle = new AbortController();
+  const temporizador = setTimeout(() => controle.abort(), TEMPO_LIMITE_MS);
+  const headers = { Accept: 'application/json' };
+  if (corpo !== undefined) headers['Content-Type'] = 'application/json';
+  const token = sessao.token();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let resposta;
   try {
-    const resposta = await fetch(`${BASE_URL}${caminho}`, {
+    resposta = await fetch(`${BASE}${rota}`, {
       method: metodo,
-      headers: cabecalhos,
-      body: corpo ? JSON.stringify(corpo) : undefined,
-      signal: controlador.signal,
+      headers,
+      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      signal: controle.signal,
     });
-    if (resposta.status === 204) return null;
-    const dados = await resposta.json().catch(() => ({}));
-    if (!resposta.ok) {
-      throw new ErroApi(dados.erro || 'Erro ao comunicar com o servidor.', resposta.status);
-    }
-    return dados;
-  } catch (erro) {
-    if (erro instanceof ErroApi) throw erro;
-    throw new ErroApi('Servidor indisponível. Verifique a conexão.', 0);
+  } catch {
+    definirStatus('offline');
+    throw new ErroApi('Sem conexão com o servidor. Tentando reconectar...', 0, 'SEM_CONEXAO');
   } finally {
     clearTimeout(temporizador);
   }
+
+  let dados = null;
+  try { dados = await resposta.json(); } catch { dados = null; }
+
+  // proxy do Vite responde 500/502/504 quando o backend esta desligado
+  if (!dados && resposta.status >= 500) {
+    definirStatus('offline');
+    throw new ErroApi('Sem conexão com o servidor. Tentando reconectar...', resposta.status, 'SEM_CONEXAO');
+  }
+  if (resposta.status === 503) {
+    definirStatus('banco_offline');
+  } else {
+    definirStatus('online');
+  }
+  if (resposta.status === 401 && token) aoExpirarSessao();
+  if (!resposta.ok) {
+    throw new ErroApi((dados && dados.erro) || `Erro ${resposta.status}`, resposta.status, dados && dados.codigo);
+  }
+  return dados;
 }
 
+const get = (r) => requisitar('GET', r);
+const post = (r, c = {}) => requisitar('POST', r, c);
+const put = (r, c = {}) => requisitar('PUT', r, c);
+const del = (r) => requisitar('DELETE', r);
+
+// ------------------------------------------------------ endpoints da API
 export const api = {
-  // Público
-  saude: () => requisitar('/api/health'),
-  emitirSenha: (tipo) => requisitar('/api/senhas', { metodo: 'POST', corpo: { tipo } }),
-  painel: () => requisitar('/api/painel'),
+  saude: () => get('/saude'),
+  expediente: () => get('/expediente'),
 
-  // Autenticação
-  login: (dados) => requisitar('/api/auth/login', { metodo: 'POST', corpo: dados }),
-  logout: () => requisitar('/api/auth/logout', { metodo: 'POST', autenticado: true }),
+  // Totem
+  emitirSenha: (tipo) => post('/senhas', { tipo }),
 
-  // Atendente
-  resumoFila: () => requisitar('/api/senhas/fila', { autenticado: true }),
-  atendimentoAtual: () => requisitar('/api/atendimento/atual', { autenticado: true }),
-  chamarProxima: () =>
-    requisitar('/api/atendimento/chamar-proxima', { metodo: 'POST', autenticado: true }),
-  chamarNovamente: (id) =>
-    requisitar(`/api/atendimento/${id}/chamar-novamente`, { metodo: 'POST', autenticado: true }),
-  iniciarAtendimento: (id) =>
-    requisitar(`/api/atendimento/${id}/iniciar`, { metodo: 'POST', autenticado: true }),
-  finalizarAtendimento: (id) =>
-    requisitar(`/api/atendimento/${id}/finalizar`, { metodo: 'POST', autenticado: true }),
-  naoCompareceu: (id) =>
-    requisitar(`/api/atendimento/${id}/nao-compareceu`, { metodo: 'POST', autenticado: true }),
+  // Painel
+  painel: () => get('/painel'),
 
-  // Gestor
-  relatorio: (tipo, referencia) =>
-    requisitar(`/api/gestao/relatorios?tipo=${tipo}&referencia=${referencia}`, { autenticado: true }),
-  listarUsuarios: () => requisitar('/api/gestao/usuarios', { autenticado: true }),
-  cadastrarUsuario: (dados) =>
-    requisitar('/api/gestao/usuarios', { metodo: 'POST', corpo: dados, autenticado: true }),
-  encerrarExpediente: () =>
-    requisitar('/api/gestao/expediente/encerrar', { metodo: 'POST', autenticado: true }),
-  simularDia: (data, quantidade) =>
-    requisitar('/api/gestao/simulacao', {
-      metodo: 'POST',
-      corpo: { data, quantidade },
-      autenticado: true,
-    }),
+  // Autenticacao
+  guiches: () => get('/guiches'),
+  login: (login, senha, guiche) => post('/auth/login', { login, senha, guiche }),
+  logout: () => post('/auth/logout'),
+
+  // Guiche
+  situacao: () => get('/atendimento'),
+  chamarProxima: () => post('/atendimento/chamar-proxima'),
+  chamarNovamente: () => post('/atendimento/chamar-novamente'),
+  iniciar: () => post('/atendimento/iniciar'),
+  finalizar: () => post('/atendimento/finalizar'),
+  naoCompareceu: () => post('/atendimento/nao-compareceu'),
+
+  // Gestao
+  usuarios: () => get('/gestao/usuarios'),
+  criarUsuario: (u) => post('/gestao/usuarios', u),
+  atualizarUsuario: (id, campos) => put(`/gestao/usuarios/${id}`, campos),
+  redefinirSenha: (id, senha) => put(`/gestao/usuarios/${id}/senha`, { senha }),
+  guichesGestao: () => get('/gestao/guiches'),
+  criarGuiche: (g) => post('/gestao/guiches', g),
+  atualizarGuiche: (id, campos) => put(`/gestao/guiches/${id}`, campos),
+  relatorio: (filtro) => get(`/gestao/relatorios?${new URLSearchParams(filtro)}`),
+  simular: (parametros) => post('/gestao/simulacao', parametros),
+  limparSimulacao: (data) => del(`/gestao/simulacao?data=${data}`),
+  encerrarExpediente: () => post('/gestao/expediente/encerrar'),
 };

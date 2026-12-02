@@ -1,29 +1,30 @@
 # Requisitos Funcionais — nassauTickets
 
-> Base: documento *Sistema para controle de atendimento* (Laboratório de Análises Clínicas).
-> Agentes: **AS** (Agente Sistema), **AA** (Agente Atendente), **AC** (Agente Cliente).
-> Status: ✅ implementado na fase 1 · 🟡 parcial · ⏳ previsto para a fase 2.
+> Fonte: documento *Sistema para controle de atendimento* (v06) e enunciado da atividade.
+> Status da **Fase 2 (final)**: todos os requisitos abaixo estão implementados e testados.
 
-| ID | Requisito | Ator | Prioridade | Status |
-|----|-----------|------|-----------|--------|
-| RF01 | O sistema deve permitir que o cliente emita uma senha no totem escolhendo o tipo **SP**, **SE** ou **SG**, sem se identificar. | AC | Alta | ✅ |
-| RF02 | O sistema deve numerar cada senha no padrão **YYMMDD-PPSQ** (ver RN05). | AS | Alta | ✅ |
-| RF03 | O sistema deve manter a fila de atendimento aplicando as regras de priorização (RN02, RN03, RN04). | AS | Alta | ✅ |
-| RF04 | O atendente deve poder **chamar a próxima senha**; o sistema escolhe a senha e a direciona ao guichê do atendente. | AA | Alta | ✅ |
-| RF05 | O atendente deve poder **chamar novamente** a senha atual; o painel e o áudio indicam **"Última chamada"**. | AA | Alta | ✅ |
-| RF06 | O atendente deve poder **iniciar o atendimento** quando o cliente chegar ao guichê. | AA | Alta | ✅ |
-| RF07 | O atendente deve poder **finalizar o atendimento**. | AA | Alta | ✅ |
-| RF08 | O atendente deve poder registrar que o cliente **não compareceu** após a segunda chamada; ao chamar a próxima com uma senha já chamada 2 vezes, o sistema a abandona automaticamente. | AA/AS | Alta | ✅ |
-| RF09 | O painel deve exibir as **5 últimas senhas chamadas** com o guichê, **sem exibir a próxima senha**. | AS | Alta | ✅ |
-| RF10 | O painel deve **anunciar por áudio** a chamada informando prioridade, sequencial e guichê. | AS | Média | ✅ |
-| RF11 | O atendente deve se **autenticar** (usuário, senha e guichê) para usar as funções de atendimento. | AA | Alta | ✅ |
-| RF12 | O gestor deve poder **cadastrar e listar atendentes**. | Gestor | Média | 🟡 (editar/inativar na fase 2) |
-| RF13 | O gestor deve poder emitir **relatórios diário e mensal** com: total de senhas emitidas e atendidas (geral e por prioridade), relatório detalhado e relatório de TM. | Gestor | Alta | ✅ |
-| RF14 | O gestor deve poder emitir o **relatório de auditoria**: atendente, guichê, senha, 1ª chamada, 2ª chamada, início e fim do atendimento. | Gestor | Alta | ✅ |
-| RF15 | O sistema deve controlar o **expediente (7h–17h)**, bloqueando emissão/chamada fora do horário e descartando as senhas que ficaram na fila ao final. | AS | Alta | ✅ |
-| RF16 | O sistema deve apresentar **indicadores de desempenho** por atendente e por tipo de senha. | Gestor | Média | ✅ |
-| RF17 | O sistema deve informar ao atendente **quantas** senhas há na fila por tipo (sem revelar qual será a próxima). | AA | Baixa | ✅ |
-| RF18 | O frontend deve **detectar indisponibilidade** do backend e informar o usuário, reconectando automaticamente. | AS | Média | ✅ |
-| RF19 | O gestor deve poder **simular um dia de atendimento** para validar regras e relatórios. | Gestor | Baixa | ✅ |
-| RF20 | O sistema deve **persistir os dados em MySQL 8.0**. | AS | Alta | ⏳ |
-| RF21 | O sistema deve permitir **exportar relatórios** (PDF/CSV). | Gestor | Baixa | ⏳ (fase 1: impressão pelo navegador) |
+| ID | Requisito | Ator | Onde está implementado | Status |
+|----|-----------|------|------------------------|--------|
+| RF01 | Emitir senha no totem escolhendo o tipo: **SP** (Prioritária), **SG** (Geral) ou **SE** (Retirada de Exames) | AC | `frontend/src/pages/Totem.jsx` · `POST /api/senhas` · `senhaService.emitir` | ✅ |
+| RF02 | Numerar a senha no padrão **YYMMDD-PPSQ** com sequência por tipo e reinício diário (ex.: `261202-SP001`) | AS | `senhaService.montarNumero` · tabela `sequencias` | ✅ |
+| RF03 | Colocar a senha emitida na fila (estado `EMITIDA` → `AGUARDANDO`) | AS | `senhaService.emitir` | ✅ |
+| RF04 | Login do atendente com escolha do guichê | AA | `pages/Login.jsx` · `POST /api/auth/login` | ✅ |
+| RF05 | **Chamar próxima** senha respeitando a prioridade `[SP] → [SE\|SG] → [SP] → [SE\|SG]` | AA/AS | `atendimentoService.chamarProxima` · `filaService.ordemDePrioridade` | ✅ |
+| RF06 | **Chamar novamente** (2ª e última chamada), repetindo o áudio precedido de “Última chamada” | AA | `POST /api/atendimento/chamar-novamente` · `Painel.jsx` | ✅ |
+| RF07 | **Iniciar** o atendimento quando o cliente chega ao guichê | AA | `POST /api/atendimento/iniciar` | ✅ |
+| RF08 | **Finalizar** o atendimento | AA | `POST /api/atendimento/finalizar` | ✅ |
+| RF09 | Registrar **não comparecimento** após duas chamadas (senha abandonada) | AA/AS | `POST /api/atendimento/nao-compareceu` e automático ao chamar a próxima | ✅ |
+| RF10 | Painel com as **5 últimas senhas chamadas** e guichê, **sem mostrar a próxima** | AS | `pages/Painel.jsx` · `GET /api/painel` | ✅ |
+| RF11 | **Áudio** na chamada informando prioridade, senha e guichê | AS | `hooks/useFala.js` (Web Speech API, pt-BR) | ✅ |
+| RF12 | Controle do **expediente 7h–17h**; descarte das senhas que sobrarem | AS | `expedienteService` (agendador automático + botão na Gestão) | ✅ |
+| RF13 | Relatório **diário** e **mensal**: emitidas, atendidas, por prioridade | Gestor | `relatorioService.gerar` · `pages/gestao/Relatorios.jsx` | ✅ |
+| RF14 | Relatório **detalhado** (número, tipo, emissão, atendimento, guichê; em branco se não atendida) | Gestor | idem | ✅ |
+| RF15 | Relatório do **TM** (tempo médio de atendimento) por tipo | Gestor | idem | ✅ |
+| RF16 | Relatório de **auditoria** (AA, guichê, senha, 1ª e 2ª chamada, início e fim) | Gestor | idem | ✅ |
+| RF17 | **Cadastro de atendentes** (criar, editar, inativar, redefinir senha) | Gestor | `pages/gestao/Atendentes.jsx` · `/api/gestao/usuarios` | ✅ |
+| RF18 | **Cadastro de guichês** (criar, ativar/inativar) | Gestor | `pages/gestao/Guiches.jsx` · `/api/gestao/guiches` | ✅ |
+| RF19 | **Indicadores de desempenho** por atendente, guichê, hora e dia | Gestor | `relatorioService.desempenho` | ✅ |
+| RF20 | Exportar relatórios em **CSV** e imprimir/salvar em **PDF** | Gestor | `utils/formatar.baixarCSV` · `window.print()` | ✅ |
+| RF21 | **Simular** um dia de atendimento (TM aleatório e 5% de não comparecimento) | Gestor | `simulacaoService` · aba Operação | ✅ |
+| RF22 | Histórico de estados de cada senha (máquina de estados) | AS | tabela `historico_estados` · `GET /api/gestao/senhas/:id/historico` | ✅ |
+| RF23 | Exibir aviso e manter o último estado conhecido quando backend/banco falhar | AS | `StatusConexao.jsx` · cache do painel · `GET /api/saude` | ✅ |

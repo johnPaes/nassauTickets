@@ -1,137 +1,176 @@
-import { config } from '../config/config.js';
-import { db } from '../data/memoryDb.js';
-import { ESTADOS, ESTADOS_ATIVOS_NO_GUICHE, transicionar } from '../models/estadosSenha.js';
-import { ErroNegocio } from '../utils/erros.js';
-import { Mutex } from '../utils/lock.js';
-import { exigirExpediente } from './expedienteService.js';
-import { escolherProximaSenha } from './filaService.js';
+/**
+ * Operacoes do Agente Atendente no guiche:
+ * chamar proxima, chamar novamente, iniciar, finalizar e "nao compareceu".
+ */
+const { repo } = require('../repositories');
+const { agora } = require('../utils/relogio');
+const { dataISO, dataHoraSQL } = require('../utils/datas');
+const { erro } = require('../utils/erros');
+const { mutexFila } = require('../utils/lock');
+const { validarTransicao } = require('../models/estados');
+const { senhaParaJSON } = require('../models/apresentacao');
+const { ordemDePrioridade } = require('./filaService');
+const expediente = require('./expedienteService');
 
-const mutexChamada = new Mutex();
+const hoje = () => dataISO(agora());
 
-/** Senha que está ocupando o guichê (chamada ou em atendimento). */
-export function senhaAtualDoGuiche(guiche) {
-  return (
-    db.senhas.find(
-      (s) => s.guiche === Number(guiche) && ESTADOS_ATIVOS_NO_GUICHE.includes(s.estado),
-    ) || null
-  );
-}
-
-function publicarNoPainel(senha, ultimaChamada, agora) {
-  db.contadorChamadas += 1;
-  const item = {
-    numero: senha.numero,
-    tipo: senha.tipo,
-    nomeTipo: senha.nomeTipo,
-    guiche: senha.guiche,
-    ultimaChamada,
-    chamadaEm: agora.toISOString(),
-    sequencia: db.contadorChamadas,
-  };
-  // A mesma senha não aparece duplicada: ela sobe para o topo.
-  db.painel = [item, ...db.painel.filter((p) => p.numero !== senha.numero)].slice(
-    0,
-    config.tamanhoPainel,
-  );
-}
-
-function exigirSenhaDoGuiche(senha, guiche) {
-  if (senha.guiche !== Number(guiche)) {
-    throw new ErroNegocio('Esta senha não pertence ao seu guichê.', 403);
+function exigirGuiche(usuario) {
+  if (!usuario || !usuario.guiche) {
+    throw erro.requisicao('Entre no sistema informando um guichê para poder atender.', 'SEM_GUICHE');
   }
 }
 
-/**
- * RF04 - Chamar próxima senha.
- * Executado dentro de um Mutex: se dois atendentes clicarem ao mesmo tempo,
- * as chamadas são processadas em série e cada guichê recebe uma senha diferente.
- */
-export function chamarProxima({ usuario, guiche, agora = new Date(), validarExpediente = true }) {
-  return mutexChamada.executar(() => {
-    if (validarExpediente) exigirExpediente(agora);
+/** Aplica uma transicao da maquina de estados e grava o historico (auditoria). */
+async function transitar(tx, senha, para, campos, usuario) {
+  validarTransicao(senha.estado, para);
+  await tx.atualizarSenha(senha.id, { estado: para, ...campos });
+  await tx.inserirHistorico({
+    senha_id: senha.id,
+    estado_anterior: senha.estado,
+    estado_novo: para,
+    usuario_id: usuario ? usuario.id : null,
+    guiche: usuario ? usuario.guiche : null,
+    ocorrido_em: dataHoraSQL(agora()),
+  });
+  return { ...senha, estado: para, ...campos };
+}
 
-    const atual = senhaAtualDoGuiche(guiche);
+/** Executa uma operacao do guiche em fila (mutex) e dentro de transacao. */
+async function operar(usuario, fn) {
+  exigirGuiche(usuario);
+  return mutexFila.executar(() => repo().transacao(async (tx) => {
+    const atual = await tx.senhaEmAndamentoDoGuiche(usuario.guiche);
+    return fn(tx, atual);
+  }));
+}
+
+async function chamarProxima(usuario) {
+  exigirGuiche(usuario);
+  expediente.exigirAberto();
+  return operar(usuario, async (tx, atual) => {
+    let abandonada = null;
     if (atual) {
-      if (atual.estado === ESTADOS.CHAMADA_NOVAMENTE) {
-        // RN06 - chamada duas vezes e não compareceu: abandona e segue a fila.
-        marcarNaoCompareceu(atual, agora);
-      } else if (atual.estado === ESTADOS.CHAMADA) {
-        throw new ErroNegocio(
-          'Use "Chamar novamente" antes de passar para a próxima senha.',
-          409,
-        );
-      } else {
-        throw new ErroNegocio('Finalize o atendimento atual antes de chamar outra senha.', 409);
+      if (atual.estado === 'EM_ATENDIMENTO') {
+        throw erro.conflito(`Finalize o atendimento da senha ${atual.numero} antes de chamar a próxima.`, 'ATENDIMENTO_EM_ANDAMENTO');
       }
+      if (atual.estado === 'CHAMADA') {
+        throw erro.conflito(`A senha ${atual.numero} foi chamada apenas uma vez. Use "Chamar novamente" ou inicie o atendimento.`, 'CHAMADA_PENDENTE');
+      }
+      // CHAMADA_NOVAMENTE: chamada duas vezes e o cliente nao veio -> abandonada
+      abandonada = await transitar(tx, atual, 'NAO_COMPARECEU', { motivo_encerramento: 'NAO_COMPARECEU' }, usuario);
     }
 
-    const senha = escolherProximaSenha(db.senhas, db.ultimoTipoChamado);
-    if (!senha) return null;
+    const dataRef = hoje();
+    const chaveUltimo = `ultimo_tipo:${dataRef}`;
+    const ultimoTipo = await tx.obterControle(chaveUltimo);
 
-    transicionar(senha, ESTADOS.CHAMADA, agora);
-    senha.guiche = Number(guiche);
-    senha.atendenteId = usuario.id;
-    senha.atendenteNome = usuario.nome;
-    senha.primeiraChamadaEm = agora.toISOString();
-    db.ultimoTipoChamado = senha.tipo;
-    publicarNoPainel(senha, false, agora);
-    return senha;
+    let proxima = null;
+    for (const tipo of ordemDePrioridade(ultimoTipo)) {
+      proxima = await tx.primeiraAguardando(dataRef, tipo);
+      if (proxima) break;
+    }
+    if (!proxima) {
+      return { senha: null, abandonada: senhaParaJSON(abandonada), mensagem: 'Não há senhas aguardando no momento.' };
+    }
+
+    const quando = dataHoraSQL(agora());
+    const chamada = await transitar(tx, proxima, 'CHAMADA',
+      { chamada1_em: quando, guiche: usuario.guiche, atendente_id: usuario.id }, usuario);
+    await tx.inserirChamada({
+      senha_id: proxima.id, numero: proxima.numero, tipo: proxima.tipo,
+      guiche: usuario.guiche, ultima_chamada: 0, chamada_em: quando,
+    });
+    await tx.salvarControle(chaveUltimo, proxima.tipo);
+    return { senha: senhaParaJSON(chamada), abandonada: senhaParaJSON(abandonada) };
   });
 }
 
-/** RF05 - Chamar novamente ("Última chamada"). Só é permitido uma vez. */
-export function chamarNovamente({ senhaId, guiche, agora = new Date() }) {
-  const senha = db.senhas.find((s) => s.id === Number(senhaId));
-  if (!senha) throw new ErroNegocio('Senha não encontrada.', 404);
-  exigirSenhaDoGuiche(senha, guiche);
-  transicionar(senha, ESTADOS.CHAMADA_NOVAMENTE, agora);
-  senha.segundaChamadaEm = agora.toISOString();
-  publicarNoPainel(senha, true, agora);
-  return senha;
+async function chamarNovamente(usuario) {
+  return operar(usuario, async (tx, atual) => {
+    if (!atual) throw erro.conflito('Nenhuma senha chamada neste guichê.', 'SEM_SENHA');
+    if (atual.estado === 'CHAMADA_NOVAMENTE') {
+      throw erro.conflito(`A senha ${atual.numero} já foi chamada duas vezes. Inicie o atendimento ou marque "Não compareceu".`, 'LIMITE_CHAMADAS');
+    }
+    if (atual.estado !== 'CHAMADA') {
+      throw erro.conflito('Só é possível chamar novamente uma senha que ainda não iniciou atendimento.', 'TRANSICAO_INVALIDA');
+    }
+    const quando = dataHoraSQL(agora());
+    const s = await transitar(tx, atual, 'CHAMADA_NOVAMENTE', { chamada2_em: quando }, usuario);
+    await tx.inserirChamada({
+      senha_id: atual.id, numero: atual.numero, tipo: atual.tipo,
+      guiche: usuario.guiche, ultima_chamada: 1, chamada_em: quando,
+    });
+    return { senha: senhaParaJSON(s) };
+  });
 }
 
-/** RF06 - Iniciar atendimento (cliente compareceu ao guichê). */
-export function iniciarAtendimento({ senhaId, guiche, agora = new Date() }) {
-  const senha = db.senhas.find((s) => s.id === Number(senhaId));
-  if (!senha) throw new ErroNegocio('Senha não encontrada.', 404);
-  exigirSenhaDoGuiche(senha, guiche);
-  transicionar(senha, ESTADOS.EM_ATENDIMENTO, agora);
-  senha.inicioAtendimentoEm = agora.toISOString();
-  return senha;
+async function iniciar(usuario) {
+  return operar(usuario, async (tx, atual) => {
+    if (!atual || !['CHAMADA', 'CHAMADA_NOVAMENTE'].includes(atual.estado)) {
+      throw erro.conflito('Chame uma senha antes de iniciar o atendimento.', 'SEM_SENHA');
+    }
+    const s = await transitar(tx, atual, 'EM_ATENDIMENTO', { inicio_em: dataHoraSQL(agora()) }, usuario);
+    return { senha: senhaParaJSON(s) };
+  });
 }
 
-/** RF07 - Finalizar atendimento. */
-export function finalizarAtendimento({ senhaId, guiche, agora = new Date() }) {
-  const senha = db.senhas.find((s) => s.id === Number(senhaId));
-  if (!senha) throw new ErroNegocio('Senha não encontrada.', 404);
-  exigirSenhaDoGuiche(senha, guiche);
-  transicionar(senha, ESTADOS.ATENDIDA, agora);
-  senha.fimAtendimentoEm = agora.toISOString();
-  return senha;
+async function finalizar(usuario) {
+  return operar(usuario, async (tx, atual) => {
+    if (!atual || atual.estado !== 'EM_ATENDIMENTO') {
+      throw erro.conflito('Não há atendimento em andamento neste guichê.', 'SEM_ATENDIMENTO');
+    }
+    const s = await transitar(tx, atual, 'ATENDIDA', { fim_em: dataHoraSQL(agora()) }, usuario);
+    return { senha: senhaParaJSON(s) };
+  });
 }
 
-function marcarNaoCompareceu(senha, agora) {
-  transicionar(senha, ESTADOS.NAO_COMPARECEU, agora);
-  senha.motivoEncerramento = 'NAO_COMPARECEU_APOS_2_CHAMADAS';
-  return senha;
+async function naoCompareceu(usuario) {
+  return operar(usuario, async (tx, atual) => {
+    if (!atual) throw erro.conflito('Nenhuma senha chamada neste guichê.', 'SEM_SENHA');
+    if (atual.estado === 'CHAMADA') {
+      throw erro.conflito('A senha precisa ser chamada duas vezes antes de ser considerada abandonada. Use "Chamar novamente".', 'CHAMADA_PENDENTE');
+    }
+    if (atual.estado !== 'CHAMADA_NOVAMENTE') {
+      throw erro.conflito('O atendimento já foi iniciado; finalize-o.', 'TRANSICAO_INVALIDA');
+    }
+    const s = await transitar(tx, atual, 'NAO_COMPARECEU', { motivo_encerramento: 'NAO_COMPARECEU' }, usuario);
+    return { senha: senhaParaJSON(s) };
+  });
 }
 
-/** RF08 - Registrar não comparecimento (somente após a 2ª chamada). */
-export function registrarNaoComparecimento({ senhaId, guiche, agora = new Date() }) {
-  const senha = db.senhas.find((s) => s.id === Number(senhaId));
-  if (!senha) throw new ErroNegocio('Senha não encontrada.', 404);
-  exigirSenhaDoGuiche(senha, guiche);
-  if (senha.estado !== ESTADOS.CHAMADA_NOVAMENTE) {
-    throw new ErroNegocio('A senha precisa ser chamada duas vezes antes de ser abandonada.', 409);
-  }
-  return marcarNaoCompareceu(senha, agora);
-}
-
-/** RF09 - Dados do painel: 5 últimas chamadas (nunca a próxima senha). */
-export function dadosPainel() {
+/** Situacao do guiche do usuario logado (tela do atendente). */
+async function situacao(usuario) {
+  const r = repo();
+  const dataRef = hoje();
+  const atual = usuario.guiche ? await r.senhaEmAndamentoDoGuiche(usuario.guiche) : null;
+  const fila = await r.contarFila(dataRef);
+  const doDia = await r.listarSenhasPeriodo(dataRef, dataRef);
+  const meus = doDia.filter((s) => s.atendente_id === usuario.id && !s.simulada);
   return {
-    ultimasChamadas: db.painel,
-    ultimaChamada: db.painel[0] || null,
-    atualizadoEm: new Date().toISOString(),
+    guiche: usuario.guiche,
+    senhaAtual: senhaParaJSON(atual),
+    fila: { ...fila, total: fila.SP + fila.SE + fila.SG },
+    meusAtendimentosHoje: meus.filter((s) => s.estado === 'ATENDIDA').length,
+    meusNaoComparecimentosHoje: meus.filter((s) => s.motivo_encerramento === 'NAO_COMPARECEU').length,
+    expediente: expediente.status(),
   };
 }
+
+/** Dados do painel: somente as 5 ultimas chamadas (nunca a proxima senha). */
+async function painel() {
+  const ultimas = await repo().ultimasChamadas(5);
+  return {
+    chamadas: ultimas.map((c) => ({
+      id: c.id,
+      numero: c.numero,
+      tipo: c.tipo,
+      guiche: Number(c.guiche),
+      ultimaChamada: Boolean(Number(c.ultima_chamada)),
+      chamadaEm: c.chamada_em,
+    })),
+    expediente: expediente.status(),
+    atualizadoEm: dataHoraSQL(agora()),
+  };
+}
+
+module.exports = { chamarProxima, chamarNovamente, iniciar, finalizar, naoCompareceu, situacao, painel };

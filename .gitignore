@@ -1,61 +1,33 @@
-# ===== Node.js =====
-# Dependências (são reinstaladas com "npm install")
+# ---------- Node.js ----------
 node_modules/
-jspm_packages/
-
-# Logs
-logs/
-*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
+.npm
+.eslintcache
+*.tsbuildinfo
 
-# Relatórios de diagnóstico do Node
-report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
-
-# Dados de execução
-pids/
-*.pid
-*.seed
-*.pid.lock
-
-# Cobertura de testes
-coverage/
-.nyc_output/
-*.lcov
-
-# Builds
+# ---------- Build / cache ----------
 dist/
 build/
+coverage/
 .vite/
 .cache/
-.parcel-cache/
-.next/
-out/
 
-# Variáveis de ambiente (NUNCA versionar senhas/segredos)
+# ---------- Variaveis de ambiente (segredos) ----------
 .env
 .env.local
 .env.*.local
 !.env.example
 
-# Caches de ferramentas
-.npm/
-.eslintcache
-.stylelintcache
-*.tsbuildinfo
+# ---------- Dados locais do modo DB_DRIVER=arquivo ----------
+backend/dados/
 
-# Pacotes gerados
-*.tgz
-.yarn-integrity
-
-# ===== Editores e sistema operacional =====
+# ---------- Sistema / editores ----------
+.DS_Store
+Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
-*.swp
-.DS_Store
-Thumbs.db
-desktop.ini
+*.log
