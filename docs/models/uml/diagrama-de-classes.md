@@ -1,89 +1,114 @@
-# Diagrama de Classes (modelo de domínio)
+# Diagrama de classes (modelo de domínio e camadas)
 
 ```mermaid
 classDiagram
     direction LR
-
     class Senha {
-        +int id
-        +string numero
-        +TipoSenha tipo
-        +EstadoSenha estado
-        +DateTime emitidaEm
-        +DateTime primeiraChamadaEm
-        +DateTime segundaChamadaEm
-        +DateTime inicioAtendimentoEm
-        +DateTime fimAtendimentoEm
-        +string motivoEncerramento
-        +transicionar(novoEstado)
+      +int id
+      +string numero
+      +TipoSenha tipo
+      +int sequencia
+      +date dataRef
+      +EstadoSenha estado
+      +datetime emitidaEm
+      +datetime chamada1Em
+      +datetime chamada2Em
+      +datetime inicioEm
+      +datetime fimEm
+      +int guiche
+      +string motivoEncerramento
+      +bool simulada
     }
-
-    class TipoSenha {
-        <<enumeration>>
-        SP
-        SE
-        SG
-    }
-
-    class EstadoSenha {
-        <<enumeration>>
-        EMITIDA
-        AGUARDANDO
-        CHAMADA
-        CHAMADA_NOVAMENTE
-        EM_ATENDIMENTO
-        ATENDIDA
-        NAO_COMPARECEU
-    }
-
-    class HistoricoEstado {
-        +EstadoSenha estado
-        +DateTime em
-    }
-
     class Usuario {
-        +int id
-        +string nome
-        +string login
-        +string hashSenha
-        +Perfil[] perfis
-        +bool ativo
+      +int id
+      +string nome
+      +string login
+      +string senhaHash
+      +Perfil perfil
+      +bool ativo
     }
-
     class Guiche {
-        +int numero
+      +int id
+      +int numero
+      +string descricao
+      +bool ativo
+    }
+    class Chamada {
+      +int id
+      +string numero
+      +int guiche
+      +bool ultimaChamada
+      +datetime chamadaEm
+    }
+    class HistoricoEstado {
+      +int id
+      +EstadoSenha anterior
+      +EstadoSenha novo
+      +datetime ocorridoEm
+    }
+    class TipoSenha {
+      <<enumeration>>
+      SP
+      SG
+      SE
+    }
+    class Perfil {
+      <<enumeration>>
+      ATENDENTE
+      GESTOR
+    }
+    class EstadoSenha {
+      <<enumeration>>
+      EMITIDA
+      AGUARDANDO
+      CHAMADA
+      CHAMADA_NOVAMENTE
+      EM_ATENDIMENTO
+      ATENDIDA
+      NAO_COMPARECEU
     }
 
-    class Sessao {
-        +string token
-        +DateTime expiraEm
-    }
+    Usuario "1" -- "0..*" Senha : atende
+    Senha "1" -- "0..2" Chamada : gera
+    Senha "1" -- "1..*" HistoricoEstado : registra
+    Guiche "1" -- "0..*" Senha : atende em
 
-    class FilaService {
-        +escolherProximaSenha(senhas, ultimoTipo) Senha
+    class SenhaService {
+      +emitir(tipo)
     }
-
     class AtendimentoService {
-        -Mutex mutex
-        +chamarProxima(usuario, guiche) Senha
-        +chamarNovamente(senhaId, guiche) Senha
-        +iniciarAtendimento(senhaId, guiche) Senha
-        +finalizarAtendimento(senhaId, guiche) Senha
-        +registrarNaoComparecimento(senhaId, guiche) Senha
+      +chamarProxima(usuario)
+      +chamarNovamente(usuario)
+      +iniciar(usuario)
+      +finalizar(usuario)
+      +naoCompareceu(usuario)
+      +painel()
     }
-
+    class FilaService {
+      +ordemDePrioridade(ultimoTipo)
+      +escolherProxima(fila, ultimoTipo)
+    }
+    class ExpedienteService {
+      +status()
+      +encerrar(data)
+    }
     class RelatorioService {
-        +gerarRelatorio(tipo, referencia) Relatorio
+      +gerar(filtro)
     }
-
-    Senha "1" *-- "1..*" HistoricoEstado : possui
-    Senha --> TipoSenha
-    Senha --> EstadoSenha
-    Senha "0..*" --> "0..1" Guiche : atendida em
-    Senha "0..*" --> "0..1" Usuario : atendida por
-    Usuario "1" --> "0..1" Sessao : possui
-    Sessao --> Guiche : trabalha no
-    AtendimentoService ..> FilaService : usa
-    AtendimentoService ..> Senha : altera
-    RelatorioService ..> Senha : consulta
+    class Repositorio {
+      <<interface>>
+      +transacao(fn)
+      +primeiraAguardando(data, tipo)
+      +inserirSenha(senha)
+      +atualizarSenha(id, campos)
+    }
+    class RepositorioMySQL
+    class RepositorioMemoria
+    Repositorio <|.. RepositorioMySQL
+    Repositorio <|.. RepositorioMemoria
+    AtendimentoService ..> FilaService
+    AtendimentoService ..> Repositorio
+    SenhaService ..> Repositorio
+    RelatorioService ..> Repositorio
+    ExpedienteService ..> Repositorio
 ```

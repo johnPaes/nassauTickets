@@ -1,124 +1,161 @@
-import { db } from '../data/memoryDb.js';
-import { ESTADOS, transicionar } from '../models/estadosSenha.js';
-import { ErroNegocio } from '../utils/erros.js';
-import { escolherProximaSenha } from './filaService.js';
-import { emitirSenha } from './senhaService.js';
-
 /**
- * RN08 - Sorteio do Tempo de Atendimento (em minutos):
- *  - SP: 15 min, variando até 5 min para mais ou para menos (distribuição uniforme)
- *  - SG: 5 min, variando até 3 min para mais ou para menos (distribuição uniforme)
- *  - SE: 1 min em 95% dos casos e 5 min em 5% dos casos
+ * Simulacao de um dia de atendimento (07h-17h) usando as MESMAS regras
+ * do sistema real: prioridade SP -> SE|SG, TM aleatorio por tipo,
+ * 5% de nao comparecimento e descarte das sobras no fim do expediente.
+ *
+ * As senhas geradas ficam marcadas como "simuladas", nao aparecem no
+ * painel e podem ser removidas a qualquer momento pela tela de Gestao.
  */
-export function sortearTempoAtendimento(tipo, aleatorio = Math.random) {
-  if (tipo === 'SP') return 15 + (aleatorio() * 10 - 5);
-  if (tipo === 'SG') return 5 + (aleatorio() * 6 - 3);
-  if (tipo === 'SE') return aleatorio() < 0.95 ? 1 : 5;
-  throw new ErroNegocio('Tipo inválido.', 400);
-}
+const { repo } = require('../repositories');
+const { erro } = require('../utils/erros');
+const { agora } = require('../utils/relogio');
+const { dataISO, dataHoraSQL, paraData, validarDataISO, minutosDoDia } = require('../utils/datas');
+const { mutexFila } = require('../utils/lock');
+const { sortearTM, geradorComSemente } = require('../utils/aleatorio');
+const { escolherProxima } = require('./filaService');
+const { montarNumero } = require('./senhaService');
+const config = require('../config/env');
 
-/** Distribuição de chegada adotada para a simulação (premissa do grupo). */
-function sortearTipo(aleatorio) {
-  const r = aleatorio();
-  if (r < 0.2) return 'SP';
-  if (r < 0.45) return 'SE';
+const MIN = 60000;
+const PROB_NAO_COMPARECER = 0.05;
+const DISTRIBUICAO_TIPOS = [['SG', 0.55], ['SE', 0.25], ['SP', 0.2]];
+
+function sortearTipo(rnd) {
+  const r = rnd();
+  let acumulado = 0;
+  for (const [tipo, p] of DISTRIBUICAO_TIPOS) {
+    acumulado += p;
+    if (r < acumulado) return tipo;
+  }
   return 'SG';
 }
 
-const somarMinutos = (data, minutos) => new Date(data.getTime() + minutos * 60000);
+/** Motor da simulacao (puro, sem banco) - tambem usado nos testes. */
+function simularDia({ data, guiches, quantidade, rnd }) {
+  const inicio = paraData(`${data} ${config.expediente.inicio}:00`).getTime();
+  const fim = paraData(`${data} ${config.expediente.fim}:00`).getTime();
+  const ultimaChegada = fim - 30 * MIN;
 
-/**
- * Simula um dia inteiro de atendimento (7h às 17h) para gerar dados de
- * relatório. Aplica as mesmas regras do sistema real, incluindo os 5% de
- * senhas não atendidas (RN07).
- */
-export function simularDia({ data, quantidade = 150, aleatorio = Math.random }) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '')) {
-    throw new ErroNegocio('Informe a data no formato AAAA-MM-DD.', 400);
-  }
-  const [ano, mes, dia] = data.split('-').map(Number);
-  const inicio = new Date(ano, mes - 1, dia, 7, 0, 0);
-  const fim = new Date(ano, mes - 1, dia, 17, 0, 0);
-  const janelaMin = (fim - inicio) / 60000 - 15; // chegadas até 16h45
+  const senhas = Array.from({ length: quantidade }, () => ({
+    tipo: sortearTipo(rnd),
+    emitida: inicio + rnd() * (ultimaChegada - inicio),
+  })).sort((a, b) => a.emitida - b.emitida);
 
-  const atendentes = db.usuarios.filter((u) => u.perfis.includes('ATENDENTE')).slice(0, 3);
-  if (atendentes.length === 0) throw new ErroNegocio('Nenhum atendente cadastrado.', 409);
-
-  // 1) Emissão das senhas em horários aleatórios
-  const chegadas = Array.from({ length: quantidade }, () => ({
-    em: somarMinutos(inicio, aleatorio() * janelaMin),
-    tipo: sortearTipo(aleatorio),
-  })).sort((a, b) => a.em - b.em);
-  const senhas = chegadas.map((c) => emitirSenha(c.tipo, c.em, { validarExpediente: false }));
-
-  // 2) Guichês atendendo em paralelo
-  const guiches = atendentes.map((u, i) => ({ guiche: i + 1, usuario: u, livreEm: inicio }));
+  const livreEm = guiches.map((g) => ({ ...g, livre: inicio }));
+  const aguardando = [];
+  let proximaChegada = 0;
   let ultimoTipo = null;
 
-  while (true) {
-    guiches.sort((a, b) => a.livreEm - b.livreEm);
-    const g = guiches[0];
-    const t = g.livreEm;
+  for (;;) {
+    livreEm.sort((a, b) => a.livre - b.livre || a.numero - b.numero);
+    const guiche = livreEm[0];
+    let t = guiche.livre;
     if (t >= fim) break;
 
-    const disponiveis = senhas.filter(
-      (s) => s.estado === ESTADOS.AGUARDANDO && new Date(s.emitidaEm) <= t,
-    );
-    if (disponiveis.length === 0) {
-      const proxima = senhas.find(
-        (s) => s.estado === ESTADOS.AGUARDANDO && new Date(s.emitidaEm) > t,
-      );
-      if (!proxima) break;
-      g.livreEm = new Date(proxima.emitidaEm);
+    while (proximaChegada < senhas.length && senhas[proximaChegada].emitida <= t) {
+      aguardando.push(senhas[proximaChegada]);
+      proximaChegada += 1;
+    }
+    if (!aguardando.length) {
+      if (proximaChegada >= senhas.length) break;
+      guiche.livre = senhas[proximaChegada].emitida; // guiche ocioso ate a proxima chegada
       continue;
     }
 
-    const senha = escolherProximaSenha(disponiveis, ultimoTipo);
-    ultimoTipo = senha.tipo;
-    transicionar(senha, ESTADOS.CHAMADA, t);
-    Object.assign(senha, {
-      guiche: g.guiche,
-      atendenteId: g.usuario.id,
-      atendenteNome: g.usuario.nome,
-      primeiraChamadaEm: t.toISOString(),
-    });
+    const s = escolherProxima(aguardando, ultimoTipo);
+    aguardando.splice(aguardando.indexOf(s), 1);
+    ultimoTipo = s.tipo;
+    s.guiche = guiche.numero;
+    s.atendente_id = guiche.atendenteId;
+    s.chamada1 = t;
 
-    if (aleatorio() < 0.05) {
-      // Não compareceu: 2ª chamada após 1 min e abandono após mais 1 min
-      const t2 = somarMinutos(t, 1);
-      transicionar(senha, ESTADOS.CHAMADA_NOVAMENTE, t2);
-      senha.segundaChamadaEm = t2.toISOString();
-      const t3 = somarMinutos(t2, 1);
-      transicionar(senha, ESTADOS.NAO_COMPARECEU, t3);
-      senha.motivoEncerramento = 'NAO_COMPARECEU_APOS_2_CHAMADAS';
-      g.livreEm = t3;
-      continue;
+    if (rnd() < PROB_NAO_COMPARECER) {
+      s.chamada2 = t + 1 * MIN;
+      s.estado = 'NAO_COMPARECEU';
+      s.motivo = 'NAO_COMPARECEU';
+      t += 2 * MIN;
+    } else {
+      s.inicio = t + 0.5 * MIN; // deslocamento ate o guiche
+      s.fim = s.inicio + sortearTM(s.tipo, rnd) * MIN;
+      s.estado = 'ATENDIDA';
+      t = s.fim;
     }
-
-    const inicioAtd = somarMinutos(t, 0.5); // deslocamento até o guichê
-    const fimAtd = somarMinutos(inicioAtd, sortearTempoAtendimento(senha.tipo, aleatorio));
-    transicionar(senha, ESTADOS.EM_ATENDIMENTO, inicioAtd);
-    senha.inicioAtendimentoEm = inicioAtd.toISOString();
-    transicionar(senha, ESTADOS.ATENDIDA, fimAtd);
-    senha.fimAtendimentoEm = fimAtd.toISOString();
-    g.livreEm = fimAtd; // atendimento iniciado é sempre concluído
+    guiche.livre = t;
   }
-
-  // 3) RN10 - Fim do expediente: descarta quem ficou na fila
-  let descartadas = 0;
+  // o que sobrou na fila no fim do expediente e descartado
   for (const s of senhas) {
-    if (s.estado === ESTADOS.AGUARDANDO) {
-      transicionar(s, ESTADOS.NAO_COMPARECEU, fim);
-      s.motivoEncerramento = 'DESCARTADA_FIM_EXPEDIENTE';
-      descartadas++;
+    if (!s.estado) {
+      s.estado = 'NAO_COMPARECEU';
+      s.motivo = 'DESCARTADA_FIM_EXPEDIENTE';
     }
   }
-
-  return {
-    data,
-    emitidas: senhas.length,
-    atendidas: senhas.filter((s) => s.estado === ESTADOS.ATENDIDA).length,
-    descartadasFimExpediente: descartadas,
-    totalNoBanco: db.senhas.length,
-  };
+  return senhas;
 }
+
+async function simular({ data = dataISO(agora()), guiches = 3, quantidade = 150, semente } = {}) {
+  if (!validarDataISO(data)) throw erro.requisicao('Data inválida (use AAAA-MM-DD).');
+  if (data > dataISO(agora())) throw erro.requisicao('Não é possível simular datas futuras.');
+  const nGuiches = Number(guiches);
+  const qtd = Number(quantidade);
+  if (!Number.isInteger(nGuiches) || nGuiches < 1 || nGuiches > 10) throw erro.requisicao('Guichês: informe de 1 a 10.');
+  if (!Number.isInteger(qtd) || qtd < 1 || qtd > 900) throw erro.requisicao('Quantidade: informe de 1 a 900 senhas.');
+  if (minutosDoDia(config.expediente.fim) <= minutosDoDia(config.expediente.inicio)) {
+    throw erro.requisicao('Expediente configurado de forma inválida.');
+  }
+
+  const usuarios = (await repo().listarUsuarios()).filter((u) => Number(u.ativo));
+  const cadastrados = (await repo().listarGuiches()).filter((g) => Number(g.ativo)).map((g) => Number(g.numero));
+  const numeros = cadastrados.length >= nGuiches
+    ? cadastrados.slice(0, nGuiches)
+    : Array.from({ length: nGuiches }, (_, i) => i + 1);
+  const mesas = numeros.map((numero, i) => ({
+    numero,
+    atendenteId: usuarios.length ? usuarios[i % usuarios.length].id : null,
+  }));
+
+  const rnd = geradorComSemente(semente !== undefined ? Number(semente) : Date.now());
+  const resultado = simularDia({ data, guiches: mesas, quantidade: qtd, rnd });
+  const dia = paraData(data);
+  const h = (ms) => (ms ? dataHoraSQL(new Date(Math.round(ms / 1000) * 1000)) : null);
+
+  return mutexFila.executar(() => repo().transacao(async (tx) => {
+    let geradas = 0;
+    for (const s of resultado) {
+      const sequencia = await tx.proximaSequencia(data, s.tipo);
+      if (sequencia > 999) continue;
+      await tx.inserirSenha({
+        numero: montarNumero(dia, s.tipo, sequencia),
+        tipo: s.tipo,
+        sequencia,
+        data_ref: data,
+        estado: s.estado,
+        emitida_em: h(s.emitida),
+        chamada1_em: h(s.chamada1),
+        chamada2_em: h(s.chamada2),
+        inicio_em: h(s.inicio),
+        fim_em: h(s.fim),
+        guiche: s.guiche || null,
+        atendente_id: s.atendente_id || null,
+        motivo_encerramento: s.motivo || null,
+        simulada: 1,
+      });
+      geradas += 1;
+    }
+    return {
+      data,
+      guiches: mesas.map((m) => m.numero),
+      geradas,
+      atendidas: resultado.filter((s) => s.estado === 'ATENDIDA').length,
+      naoCompareceu: resultado.filter((s) => s.motivo === 'NAO_COMPARECEU').length,
+      descartadas: resultado.filter((s) => s.motivo === 'DESCARTADA_FIM_EXPEDIENTE').length,
+    };
+  }));
+}
+
+async function limpar(data) {
+  if (!validarDataISO(data)) throw erro.requisicao('Data inválida (use AAAA-MM-DD).');
+  const removidas = await mutexFila.executar(() => repo().transacao((tx) => tx.removerSimuladas(data)));
+  return { data, removidas };
+}
+
+module.exports = { simular, limpar, simularDia, sortearTipo };

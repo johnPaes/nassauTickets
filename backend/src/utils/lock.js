@@ -1,20 +1,28 @@
 /**
  * Mutex simples baseado em Promises.
  *
- * Garante que operações críticas (ex.: "chamar próxima senha") sejam
- * executadas UMA DE CADA VEZ, mesmo que dois atendentes cliquem ao mesmo
- * tempo. Assim a mesma senha nunca é entregue a dois guichês (RNF - Concorrência).
- *
- * Na fase 2 (MySQL) a mesma garantia será feita com transação +
- * SELECT ... FOR UPDATE SKIP LOCKED.
+ * Resolve o desafio de concorrencia: quando dois ou mais atendentes clicam
+ * em "Chamar proxima" praticamente ao mesmo tempo, as requisicoes entram
+ * numa fila e sao processadas UMA DE CADA VEZ. Assim duas mesas nunca
+ * recebem a mesma senha. No MySQL ainda ha uma segunda protecao:
+ * SELECT ... FOR UPDATE SKIP LOCKED dentro de uma transacao.
  */
-export class Mutex {
-  #fila = Promise.resolve();
+class Mutex {
+  constructor() {
+    this.fila = Promise.resolve();
+    this.pendentes = 0;
+  }
 
-  executar(funcao) {
-    const resultado = this.#fila.then(() => funcao());
-    // Mantém a fila andando mesmo se a função lançar erro.
-    this.#fila = resultado.catch(() => {});
+  executar(tarefa) {
+    this.pendentes += 1;
+    const resultado = this.fila.then(() => tarefa());
+    // a proxima tarefa espera esta terminar, com sucesso ou erro
+    this.fila = resultado.catch(() => {}).finally(() => { this.pendentes -= 1; });
     return resultado;
   }
 }
+
+// Mutex unico para operacoes que alteram a fila de senhas
+const mutexFila = new Mutex();
+
+module.exports = { Mutex, mutexFila };

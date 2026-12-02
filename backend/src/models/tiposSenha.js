@@ -1,15 +1,14 @@
-/**
- * Tipos de senha (RN01) e seus tempos médios base (RN08).
- * tmBase em minutos.
- */
-export const TIPOS_SENHA = Object.freeze({
-  SP: { codigo: 'SP', nome: 'Prioritária', tmBase: 15 },
-  SE: { codigo: 'SE', nome: 'Retirada de Exames', tmBase: 1 },
-  SG: { codigo: 'SG', nome: 'Geral', tmBase: 5 },
-});
+/** Tipos de senha do laboratorio. */
+const TIPOS = {
+  SP: { codigo: 'SP', nome: 'Prioritária', descricao: 'Senha Prioritária', falado: 'prioritária' },
+  SE: { codigo: 'SE', nome: 'Exames', descricao: 'Retirada de Exames', falado: 'retirada de exames' },
+  SG: { codigo: 'SG', nome: 'Geral', descricao: 'Senha Geral', falado: 'geral' },
+};
 
-export const CODIGOS_TIPO = Object.keys(TIPOS_SENHA);
+const CODIGOS = Object.keys(TIPOS);
 
-export function tipoValido(tipo) {
-  return CODIGOS_TIPO.includes(tipo);
+function tipoValido(tipo) {
+  return CODIGOS.includes(tipo);
 }
+
+module.exports = { TIPOS, CODIGOS, tipoValido };

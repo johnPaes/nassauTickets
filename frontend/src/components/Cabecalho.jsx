@@ -1,39 +1,42 @@
-import { Link, NavLink } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext.jsx';
+import Logo from './Logo';
+import { useAuth } from '../contexts/AuthContext';
 
-export default function Cabecalho() {
-  const { logado, usuario, guiche, ehGestor, sair } = useAuth();
+const LINKS = [
+  { rota: '/totem', rotulo: 'Totem' },
+  { rota: '/painel', rotulo: 'Painel' },
+  { rota: '/atendente', rotulo: 'Atendente' },
+  { rota: '/gestao', rotulo: 'Gestão', somenteGestor: true },
+];
 
+export default function Cabecalho({ rotaAtual }) {
+  const { usuario, sair, ehGestor } = useAuth();
   return (
     <header className="cabecalho">
-      <Link to="/" className="marca" aria-label="Página inicial do nassauTickets">
-        <img src="/logo.svg" alt="" width="36" height="36" />
-        <span>
-          nassau<strong>Tickets</strong>
-        </span>
-      </Link>
-
+      <a href="#/" className="cabecalho__marca" aria-label="Página inicial do nassauTickets">
+        <Logo />
+      </a>
       <nav aria-label="Navegação principal">
-        <NavLink to="/totem">Totem</NavLink>
-        <NavLink to="/painel">Painel</NavLink>
-        <NavLink to="/atendente">Atendente</NavLink>
-        {ehGestor && <NavLink to="/gestao">Gestão</NavLink>}
+        <ul className="cabecalho__menu">
+          {LINKS.filter((l) => !l.somenteGestor || ehGestor).map((l) => (
+            <li key={l.rota}>
+              <a href={`#${l.rota}`} aria-current={rotaAtual.startsWith(l.rota) ? 'page' : undefined}>{l.rotulo}</a>
+            </li>
+          ))}
+        </ul>
       </nav>
-
-      {logado ? (
-        <div className="usuario-logado">
-          <span>
-            {usuario.nome} · Guichê {guiche}
-          </span>
-          <button type="button" className="botao botao-secundario" onClick={sair}>
-            Sair
-          </button>
-        </div>
-      ) : (
-        <Link to="/login" className="botao botao-secundario">
-          Entrar
-        </Link>
-      )}
+      <div className="cabecalho__usuario">
+        {usuario ? (
+          <>
+            <span>
+              <strong>{usuario.nome}</strong>
+              <small>{usuario.guiche ? `Guichê ${usuario.guiche}` : 'Sem guichê'} · {usuario.perfil === 'GESTOR' ? 'Gestor' : 'Atendente'}</small>
+            </span>
+            <button type="button" className="botao botao--fantasma" onClick={sair}>Sair</button>
+          </>
+        ) : (
+          <a className="botao botao--primario" href="#/login">Entrar</a>
+        )}
+      </div>
     </header>
   );
 }

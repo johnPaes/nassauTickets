@@ -1,26 +1,29 @@
-# Máquina de Estados da Senha
+# Máquina de estados da senha
 
 ```mermaid
 stateDiagram-v2
-    [*] --> EMITIDA : cliente escolhe o tipo no totem
-    EMITIDA --> AGUARDANDO : senha impressa / entra na fila
-    AGUARDANDO --> CHAMADA : atendente clica "Chamar próxima"
-    AGUARDANDO --> NAO_COMPARECEU : fim do expediente (descartada)
-    CHAMADA --> EM_ATENDIMENTO : cliente chegou (1ª chamada)
-    CHAMADA --> CHAMADA_NOVAMENTE : "Chamar novamente"
-    CHAMADA_NOVAMENTE --> EM_ATENDIMENTO : cliente chegou (2ª chamada)
-    CHAMADA_NOVAMENTE --> NAO_COMPARECEU : não compareceu após 2 chamadas
-    EM_ATENDIMENTO --> ATENDIDA : "Finalizar atendimento"
+    [*] --> EMITIDA: AC toca no totem
+    EMITIDA --> AGUARDANDO: AS coloca na fila
+    AGUARDANDO --> CHAMADA: AA clica "Chamar próxima"
+    AGUARDANDO --> NAO_COMPARECEU: fim do expediente (descartada)
+    CHAMADA --> CHAMADA_NOVAMENTE: AA clica "Chamar novamente"
+    CHAMADA --> EM_ATENDIMENTO: AA clica "Iniciar"
+    CHAMADA_NOVAMENTE --> EM_ATENDIMENTO: AA clica "Iniciar"
+    CHAMADA_NOVAMENTE --> NAO_COMPARECEU: 2 chamadas sem comparecer
+    EM_ATENDIMENTO --> ATENDIDA: AA clica "Finalizar"
     ATENDIDA --> [*]
     NAO_COMPARECEU --> [*]
 ```
 
-| Estado | Significado |
-|--------|-------------|
-| EMITIDA | Senha acabou de ser gerada no totem. |
-| AGUARDANDO | Na fila, esperando ser chamada. |
-| CHAMADA | Chamada no painel pela 1ª vez. |
-| CHAMADA_NOVAMENTE | Chamada pela 2ª vez ("Última chamada"). |
-| EM_ATENDIMENTO | Cliente está no guichê. |
-| ATENDIDA | Atendimento finalizado. |
-| NAO_COMPARECEU | Cliente não compareceu após 2 chamadas ou senha descartada no fim do expediente. |
+| De | Para | Quem dispara | Dados gravados |
+|----|------|--------------|----------------|
+| — | EMITIDA | Totem (AC) | `emitida_em`, número, sequência |
+| EMITIDA | AGUARDANDO | AS | — |
+| AGUARDANDO | CHAMADA | AA | `chamada1_em`, guichê, atendente; registro no painel |
+| CHAMADA | CHAMADA_NOVAMENTE | AA | `chamada2_em`; registro “Última chamada” no painel |
+| CHAMADA / CHAMADA_NOVAMENTE | EM_ATENDIMENTO | AA | `inicio_em` |
+| EM_ATENDIMENTO | ATENDIDA | AA | `fim_em` |
+| CHAMADA_NOVAMENTE | NAO_COMPARECEU | AA ou AS | motivo `NAO_COMPARECEU` |
+| AGUARDANDO | NAO_COMPARECEU | AS (17h) | motivo `DESCARTADA_FIM_EXPEDIENTE` |
+
+Qualquer outra transição é recusada com HTTP 409 (`models/estados.js`). Toda transição gera uma linha em `historico_estados` (auditoria).

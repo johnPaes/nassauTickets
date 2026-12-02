@@ -1,33 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Executa uma função assíncrona agora e depois a cada "intervaloMs".
- * Retorna os dados, o erro e uma função para atualizar manualmente.
+ * Executa uma funcao assincrona periodicamente (useEffect + setInterval)
+ * e guarda o ultimo resultado no estado (useState).
+ * Se a requisicao falhar, mantem os ultimos dados validos na tela.
  */
-export function usePolling(funcao, intervaloMs = 3000) {
+export function usePolling(buscar, intervaloMs = 2000, { ativo = true } = {}) {
   const [dados, setDados] = useState(null);
   const [erro, setErro] = useState(null);
   const [carregando, setCarregando] = useState(true);
-  const funcaoRef = useRef(funcao);
-  funcaoRef.current = funcao;
+  const funcao = useRef(buscar);
+  funcao.current = buscar;
 
-  const atualizar = useCallback(async () => {
+  const recarregar = useCallback(async () => {
     try {
-      const resultado = await funcaoRef.current();
+      const resultado = await funcao.current();
       setDados(resultado);
       setErro(null);
+      return resultado;
     } catch (e) {
       setErro(e);
+      return null;
     } finally {
       setCarregando(false);
     }
   }, []);
 
   useEffect(() => {
-    atualizar();
-    const id = setInterval(atualizar, intervaloMs);
-    return () => clearInterval(id); // limpeza ao sair da tela
-  }, [atualizar, intervaloMs]);
+    if (!ativo) return undefined;
+    recarregar();
+    const id = setInterval(recarregar, intervaloMs);
+    return () => clearInterval(id);
+  }, [recarregar, intervaloMs, ativo]);
 
-  return { dados, erro, carregando, atualizar };
+  return { dados, erro, carregando, recarregar };
 }

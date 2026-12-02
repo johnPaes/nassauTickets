@@ -1,9 +1,9 @@
-export default function CartaoIndicador({ titulo, valor, detalhe }) {
+export default function CartaoIndicador({ titulo, valor, detalhe, cor }) {
   return (
-    <div className="cartao-indicador">
-      <span className="cartao-indicador-titulo">{titulo}</span>
-      <strong className="cartao-indicador-valor">{valor}</strong>
-      {detalhe && <span className="cartao-indicador-detalhe">{detalhe}</span>}
+    <div className="indicador" style={{ '--cor-indicador': cor }}>
+      <span className="indicador__titulo">{titulo}</span>
+      <strong className="indicador__valor">{valor ?? '—'}</strong>
+      {detalhe && <small className="indicador__detalhe">{detalhe}</small>}
     </div>
   );
 }

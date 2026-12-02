@@ -1,48 +1,47 @@
-import { createContext, useContext, useState } from 'react';
-import { api } from '../services/api.js';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { api, sessao, registrarExpiracaoSessao } from '../services/api';
+import { navegar } from '../hooks/useRota';
 
+const CHAVE_USUARIO = 'nassau.usuario';
 const AuthContext = createContext(null);
 
-function lerSessao() {
-  try {
-    return JSON.parse(sessionStorage.getItem('nt_sessao')) || null;
-  } catch {
-    return null;
-  }
-}
-
+/** Guarda o atendente logado (token na sessionStorage: some ao fechar o navegador). */
 export function AuthProvider({ children }) {
-  const [sessao, setSessao] = useState(lerSessao);
+  const [usuario, setUsuario] = useState(() => {
+    const salvo = sessionStorage.getItem(CHAVE_USUARIO);
+    return salvo && sessao.token() ? JSON.parse(salvo) : null;
+  });
 
-  async function entrar(login, senha, guiche) {
-    const resposta = await api.login({ login, senha, guiche });
-    // sessionStorage: a sessão some ao fechar o navegador (mais seguro em computador compartilhado)
-    sessionStorage.setItem('nt_token', resposta.token);
-    const novaSessao = { usuario: resposta.usuario, guiche: resposta.guiche };
-    sessionStorage.setItem('nt_sessao', JSON.stringify(novaSessao));
-    setSessao(novaSessao);
-    return novaSessao;
-  }
+  const encerrarLocal = useCallback(() => {
+    sessao.limpar();
+    sessionStorage.removeItem(CHAVE_USUARIO);
+    setUsuario(null);
+  }, []);
 
-  async function sair() {
-    try {
-      await api.logout();
-    } catch {
-      // Mesmo sem backend, limpamos a sessão local.
-    }
-    sessionStorage.removeItem('nt_token');
-    sessionStorage.removeItem('nt_sessao');
-    setSessao(null);
-  }
+  useEffect(() => {
+    registrarExpiracaoSessao(() => {
+      encerrarLocal();
+      navegar('/login');
+    });
+  }, [encerrarLocal]);
 
-  const valor = {
-    usuario: sessao?.usuario ?? null,
-    guiche: sessao?.guiche ?? null,
-    logado: Boolean(sessao),
-    ehGestor: Boolean(sessao?.usuario?.perfis?.includes('GESTOR')),
-    entrar,
-    sair,
-  };
+  const entrar = useCallback(async (login, senha, guiche) => {
+    const r = await api.login(login, senha, guiche);
+    sessao.salvar(r.token);
+    sessionStorage.setItem(CHAVE_USUARIO, JSON.stringify(r.usuario));
+    setUsuario(r.usuario);
+    return r.usuario;
+  }, []);
+
+  const sair = useCallback(async () => {
+    try { await api.logout(); } catch { /* mesmo offline, encerra localmente */ }
+    encerrarLocal();
+    navegar('/');
+  }, [encerrarLocal]);
+
+  const valor = useMemo(() => ({
+    usuario, entrar, sair, ehGestor: usuario?.perfil === 'GESTOR',
+  }), [usuario, entrar, sair]);
 
   return <AuthContext.Provider value={valor}>{children}</AuthContext.Provider>;
 }

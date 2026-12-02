@@ -1,26 +1,19 @@
-import { validarToken } from '../services/authService.js';
-import { ErroNegocio } from '../utils/erros.js';
+/** Middlewares de autenticacao e autorizacao (perfil gestor). */
+const { autenticarToken } = require('../services/authService');
+const { erro } = require('../utils/erros');
 
-/** Exige header "Authorization: Bearer <token>". */
-export function exigirLogin(req, _res, next) {
+function autenticar(req, _res, next) {
   const cabecalho = req.headers.authorization || '';
   const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : null;
-  if (!token) return next(new ErroNegocio('Faça login para continuar.', 401));
-  try {
-    const { usuario, guiche } = validarToken(token);
-    req.usuario = usuario;
-    req.guiche = guiche;
-    req.token = token;
-    next();
-  } catch (erro) {
-    next(erro);
-  }
+  const usuario = token ? autenticarToken(token) : null;
+  if (!usuario) return next(erro.naoAutorizado('Sessão expirada ou inválida. Faça login novamente.'));
+  req.usuario = usuario;
+  return next();
 }
 
-/** Exige o perfil de gestor (cadastros e relatórios). */
-export function exigirGestor(req, _res, next) {
-  if (!req.usuario?.perfis.includes('GESTOR')) {
-    return next(new ErroNegocio('Acesso permitido apenas ao gestor.', 403));
-  }
-  next();
+function exigirGestor(req, _res, next) {
+  if (!req.usuario || req.usuario.perfil !== 'GESTOR') return next(erro.proibido());
+  return next();
 }
+
+module.exports = { autenticar, exigirGestor };

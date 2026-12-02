@@ -2,26 +2,21 @@
 
 | ID | Regra |
 |----|-------|
-| **RN01 – Tipos de senha** | Existem 3 tipos: **SP** (Prioritária), **SE** (Retirada de Exames) e **SG** (Geral). |
-| **RN02 – Alternância** | A sequência de chamadas segue o modelo **[SP] → [SE\|SG] → [SP] → [SE\|SG]**: após chamar uma SP, a próxima deve ser de outro tipo; após uma SE ou SG, a próxima deve ser SP. |
-| **RN03 – Ordem entre SE e SG** | Quando a vez for de "SE\|SG", a **SE tem preferência** (atendimento rápido, "prioridade operacional especial"); a SG só é chamada se não houver SE. |
-| **RN04 – Fila vazia** | Se o tipo da vez não tiver senhas, o sistema escolhe o próximo tipo disponível mantendo a ordem de prioridade (SP > SE > SG). Dentro do mesmo tipo vale a ordem de chegada (FIFO). Qualquer guichê atende qualquer tipo. |
-| **RN05 – Numeração** | Formato **YYMMDD-PPSQ**: ano, mês e dia com 2 dígitos, tipo com 2 letras e sequência com 3 dígitos **por tipo**, reiniciando todo dia. Ex.: `260930-SP001`. |
-| **RN06 – Não comparecimento** | Após **duas chamadas** sem o cliente comparecer, a senha é considerada **abandonada** (NÃO_COMPARECEU) e o sistema passa para a próxima prioridade. |
-| **RN07 – Taxa histórica de abandono** | Cerca de **5%** das senhas emitidas não são atendidas por responsabilidade do cliente; são descartadas sem Serviço de Atendimento. Essa taxa é usada na simulação. |
-| **RN08 – Tempo Médio (TM)** | SP: 15 min (±5 min, distribuição uniforme). SG: 5 min (±3 min, uniforme). SE: 1 min em 95% dos casos e 5 min em 5%. |
-| **RN09 – Expediente** | Senhas só podem ser emitidas e chamadas entre **7h e 17h**. |
-| **RN10 – Encerramento** | Às 17h, atendimentos em andamento devem ser concluídos pelo atendente; senhas que ainda estão na fila são **descartadas**. |
-| **RN11 – Painel** | Exibe as **5 últimas senhas chamadas**; **não** exibe a próxima, pois uma nova emissão pode alterar a sequência. |
-| **RN12 – Máquina de estados** | EMITIDA → AGUARDANDO → CHAMADA → CHAMADA_NOVAMENTE → EM_ATENDIMENTO → ATENDIDA; e CHAMADA_NOVAMENTE → NÃO_COMPARECEU. O cliente pode iniciar o atendimento já na primeira chamada (CHAMADA → EM_ATENDIMENTO). Transições fora desse fluxo são rejeitadas. |
-| **RN13 – Um atendimento por guichê** | Um guichê só pode ter uma senha ativa por vez; é preciso finalizar (ou registrar o não comparecimento) antes de chamar outra. |
-| **RN14 – Perfis** | Apenas atendentes fazem login. **Somente um** atendente possui o perfil adicional de **gestor** (cadastros e relatórios). |
-| **RN15 – Cliente anônimo** | O cliente interage apenas com o totem, sem fornecer dados pessoais. |
-| **RN16 – Guichê exclusivo** | Um guichê não pode ser usado por dois atendentes logados ao mesmo tempo. |
-
-## Interpretações adotadas pelo grupo
-
-- **"Varia 5 minutos para baixo ou para cima, em igual distribuição"** foi interpretado como distribuição **uniforme** no intervalo [TM−5, TM+5].
-- A **prioridade de SE sobre SG** (RN03) segue o trecho que diz que a SG é chamada "após finalização do atendimento para as senhas SP e SE".
-- A alternância (RN02) considera o **último tipo chamado no laboratório** (global), e não por guichê.
-- Senhas descartadas no fim do expediente ficam com estado NÃO_COMPARECEU e motivo `DESCARTADA_FIM_EXPEDIENTE`, diferenciando-as de quem não compareceu após 2 chamadas.
+| RN01 | Existem três tipos de senha: **SP** (Prioritária), **SG** (Geral) e **SE** (Retirada de Exames). |
+| RN02 | A numeração segue **YYMMDD-PPSQ**: ano, mês e dia com 2 dígitos, tipo com 2 letras e sequência com 3 dígitos **por tipo**, reiniciando a cada dia. Limite: 999 senhas por tipo/dia. |
+| RN03 | A cada novo atendimento deve ser chamada uma prioridade diferente da anterior: `[SP] → [SE\|SG] → [SP] → [SE\|SG]`. |
+| RN04 | Depois de uma SP procura-se **SE**; não havendo SE, **SG**; não havendo nenhuma das duas, outra **SP**. Depois de uma SE/SG (ou no início do dia) procura-se **SP**, depois SE, depois SG. |
+| RN05 | Dentro do mesmo tipo vale a ordem de chegada (a senha mais antiga primeiro). |
+| RN06 | Qualquer guichê pode atender qualquer tipo de senha. |
+| RN07 | Uma senha pode ser chamada **no máximo duas vezes**. A segunda chamada é anunciada como **“Última chamada”**. |
+| RN08 | Após duas chamadas sem comparecimento a senha é considerada **abandonada** (`NAO_COMPARECEU`) — pelo botão “Não compareceu” ou automaticamente ao chamar a próxima. |
+| RN09 | Não é possível chamar outra senha enquanto houver atendimento **em andamento** no guichê. |
+| RN10 | O expediente para emissão e chamada é das **07:00 às 17:00**. Fora dele o totem e o botão “Chamar próxima” ficam bloqueados (exceto com `IGNORAR_EXPEDIENTE=true`, usado em demonstrações). |
+| RN11 | Às 17:00 as senhas que ainda estão `AGUARDANDO` são **descartadas**; atendimentos já iniciados devem ser concluídos pelo atendente. |
+| RN12 | O painel mostra apenas as **5 últimas chamadas**; a próxima senha **nunca** é exibida. |
+| RN13 | TM de referência: SG = 5 min (±3, uniforme); SP = 15 min (±5, uniforme); SE = 1 min em 95% e 5 min em 5% dos atendimentos. |
+| RN14 | Cerca de **5%** das senhas emitidas não são atendidas por responsabilidade do cliente (usado na simulação). |
+| RN15 | Somente atendentes autenticados operam o guichê. Existe **um único** atendente com perfil adicional de **gestor**, responsável por cadastros e relatórios. |
+| RN16 | O cliente (AC) interage **anonimamente** apenas com o totem. |
+| RN17 | Um guichê só pode estar em uso por um atendente por vez. |
+| RN18 | Atendentes não são excluídos (para preservar a auditoria); são **inativados**. |
