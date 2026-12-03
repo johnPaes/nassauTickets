@@ -2,7 +2,7 @@
 
 **Sistema de Controle de Atendimento para um Laboratório de Análises Clínicas** — projeto da disciplina (UNINASSAU), Fase 2 (final).
 
-🎬 **Vídeo de apresentação (58 s):** [`apresentacao.mp4`](apresentacao.mp4)
+🎬 **Vídeo de apresentação:** [`apresentacao (1).mp4`](apresentacao%20(1).mp4)
 
 ![Painel de chamadas](docs/mockups/08_painel_ultima.png)
 
